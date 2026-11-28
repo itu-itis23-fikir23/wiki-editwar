@@ -147,3 +147,7 @@ Pandas ile Spark'ı 1, 2, 4 ve tüm çekirdekle çalıştırıp `results/benchma
 - `Deaths in 2026` gibi liste sayfaları çok editörün aynı anda düzenlediği yerler, yüksek M değeri her zaman gerçek bir savaş demek değil.
 - "İttifak" grafı sadece aynı sayfada aynı kişiyi geri alanları bağlıyor, koordinasyon iddiası değil. Kullanıcı kimlikleri çıktılarda hash'li.
 - Veri (`data/`) ve sonuçlar (`results/`) repoda yok, herkes kendi bilgisayarında üretiyor.
+
+## `yusuf/ml-graphframes-bucketing` Branch Notları
+
+Bu branch'te yapılan tüm geliştirmeler (`page_id` bucketing / 0-shuffle self-join, 24s kayan pencere 3RR, `List_of_controversial_issues` doğrulaması, gerçek `GraphFrames`, DePP+Graph ML özellikleri, adil Pandas baseline) ve **1 aylık gerçek `enwiki 2026-01` deney sonuçları** için [BRANCH_README.md](BRANCH_README.md) dosyasına bakın.

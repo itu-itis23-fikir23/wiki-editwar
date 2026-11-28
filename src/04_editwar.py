@@ -31,6 +31,7 @@ import common as C
 def find_controversial_list(explicit_path=None):
     candidates = [
         explicit_path,
+        os.path.join("reference", "controversial_issues.txt"),
         C.path("reference", "controversial_issues.txt"),
         os.path.join("..", "data", "reference", "controversial_issues.txt"),
     ]
