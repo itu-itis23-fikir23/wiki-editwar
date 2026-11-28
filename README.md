@@ -1,103 +1,149 @@
-# Wikipedia Edit War Projesi — Sıfırdan Progress Report'a Kadar
+# Wikipedia'da Edit War Tespiti ve Tahmini 
 
-Bu klasör çalışan bir iskelet. **Önce sentetik (sahte) veriyle** her şeyin çalıştığını görün, sonra gerçek veriye geçin.
-Güven seviyesi: sentetik veride Spark/Parquet/revert/etiket/producer/streaming(klasör modu)/graf(networkx)/ML/grafik **test edildi**.
-**Test edilmedi:** canlı Kafka, GraphFrames motoru, çok düğümlü (Dataproc) komutlar, gerçek dump sütunları.
+Wikipedia makalelerinde editörlerin birbirinin düzenlemesini geri aldığı "edit war" durumlarını Wikimedia'nın açık MediaWiki History verisinden buluyoruz, canlı akış gibi Kafka üzerinden yeniden oynatıp 3RR alarmları üretiyoruz ve bir sayfada ertesi gün edit war çıkıp çıkmayacağını tahmin etmeye çalışıyoruz. İşlerin büyük kısmı Spark ile yapılıyor. Pandas ile ve farklı çekirdek sayılarıyla süre karşılaştırması da projenin bir parçası.
 
-## 0. Bilgisayarınıza kurulacaklar (bir kez)
-1. Python 3.10–3.12 (3.13 de çalıştı), Java 17 (`java -version` ile bakın; Spark için şart).
-2. Docker Desktop (sadece Kafka için).
-3. Terminalde, bu klasörde:
-   ```
-   python -m venv venv
-   source venv/bin/activate        # Windows: venv\Scripts\activate
-   pip install -r requirements.txt
-   ```
-Windows'ta en kolayı WSL2 (Ubuntu) kullanmak.
 
-## 1. Önce deneme: sentetik veri (10 dakika)
+## Klasör yapısı
+
 ```
-export LOCAL=1 PYTHONPATH=src      # Windows PowerShell: $env:LOCAL=1; $env:PYTHONPATH="src"
+src/
+  common.py             ortak yardımcılar (Spark oturumu, süre kaydı)
+  make_synthetic.py     test için sahte veri üretir
+  00_check_columns.py   sütun listesini dosyayla karşılaştırır
+  01_to_parquet.py      TSV'yi Parquet'e çevirir
+  02_sanity.py          sayıları kontrol eder
+  02b_namespace.py      isim alanlarına göre dağılım
+  03_reverts.py         revert tablosunu çıkarır
+  04_editwar.py         edit war etiketi, 3RR, M istatistiği
+  05_producer.py        revert olaylarını Kafka'ya basar
+  06_stream_alerts.py   Spark Streaming ile 3RR/WAR alarmları
+  07_graph.py           çatışma ve ittifak grafı
+  08_ml.py              tahmin modeli ve baseline karşılaştırması
+  09_pandas_baseline.py aynı işin Pandas ile yapılmış hali
+  10_plot.py            sonuç grafikleri
+  cols.txt              dump dosyasının sütun adları (78 tane)
+run_all_synthetic.sh    sahte veriyle hepsini deneyen betik
+run_benchmarks.sh       Pandas ve Spark süre karşılaştırması
+docker-compose.yml      tek düğümlü Kafka
+```
+
+## Gerekenler
+
+- Python 3.10 veya üstü, Java 17 (Spark için şart)
+- Docker (sadece Kafka kısmı için)
+- En az 8 GB RAM'li bir bilgisayar. Biz Windows'ta WSL2 (Ubuntu 24.04) kullandık.
+
+Windows'ta WSL'e varsayılan olarak RAM'in yarısı veriliyor, bu da gerçek veri için dar kalıyor. `C:\Users\KULLANICI\.wslconfig` dosyasına şunu yazıp PowerShell'de `wsl --shutdown` çalıştırdıktan sonra Ubuntu'yu yeniden açın:
+
+```
+[wsl2]
+memory=5GB
+swap=8GB
+```
+
+Bilgisayarınızda 16 GB varsa `memory=10GB` yapabilirsiniz.
+
+Kurulum:
+
+```
+sudo apt update && sudo apt install -y openjdk-17-jre-headless python3-venv python3-pip git
+git clone https://github.com/itu-itis23-fikir23/wiki-editwar.git
+cd wiki-editwar
+python3 -m venv ~/venv
+source ~/venv/bin/activate
+pip install -r requirements.txt
+```
+
+Projeyi Windows diskinde (`/mnt/c/...`) değil, Ubuntu'nun kendi ev klasöründe tutun. Spark orada yazarken hata veriyor.
+
+## Önce sahte veriyle deneyin
+
+Gerçek veriye geçmeden önce kurulumunuzun çalıştığını görmek için:
+
+```
 bash run_all_synthetic.sh
 ```
-Hata vermeden "TAMAM" yazarsa kurulum doğru. `results/` içinde grafikler oluşur. Bu rakamlar SAHTE veridir, rapora koymayın.
 
-## 2. Gerçek veri (Progress Plan: 1 ay)
-1. https://dumps.wikimedia.org/other/mediawiki_history/ adresini açın, en yeni klasörü seçin, `enwiki` içinden **tek bir aylık** `.tsv.bz2` dosyasını indirin (örn. `2024-01`). Dosya adı ve boyutunu (GB) not edin → proposal'daki `[...]` yerlerine yazacağınız "exact size" budur.
-2. Dosyayı `data/raw/` içine koyun. Açmayın (bz2 kalsın).
-3. **Sütun listesi (en kritik adım):** dump'ta başlık satırı YOK. Şema: https://wikitech.wikimedia.org/wiki/Data_Platform/Data_Lake/Edits/MediaWiki_history_dumps → "Schema" tablosundaki sütun adlarını SIRAYLA, her satıra bir ad, `src/cols.txt` dosyasına yazın (78 civarı satır). Sonra doğrulayın:
-   ```
-   python src/00_check_columns.py
-   ```
-   Çıktıda her sütun numarasının yanında örnek değer görürsünüz. `event_entity` sütununda `revision`, `event_type`'ta `create` görmüyorsanız sıra kaymıştır; cols.txt'yi düzeltin. Eksik gerekli sütun uyarısı çıkarsa onu da düzeltin.
-4. Çalıştırın (sırayla):
-   ```
-   export LOCAL=1 PYTHONPATH=src DRIVER_MEM=6g     # RAM'inizden 3-4 GB düşük yazın
-   python src/01_to_parquet.py     # TSV -> Parquet (süre kaydedilir)
-   python src/02_sanity.py         # sayılar mantıklı mı? (revert oranı, bot oranı, top sayfalar)
-   python src/03_reverts.py        # revert tablosu
-   python src/04_editwar.py        # edit war etiketleri, 3RR, M-statistic
-   ```
-   `02_sanity` çıktısında en çok revert edilen sayfalara bakın: tanıdık tartışmalı sayfalar (siyaset, savaşlar) görmelisiniz. Hepsi "kalıp çöp" sayfaysa 03'ün filtrelerini gözden geçirin. Bilinen sorun: silinmiş/null-sha1 revizyonlar aylarca düzenlemeyi "reverted" gösterebilir → `secs_to_revert` yüzdelik dilimlerine bakın, çok uzun olanları (örn. >30 gün) elemeyi düşünün.
+Sonunda `TAMAM` yazarsa Spark, Parquet, etiketleme, streaming (Kafka'sız), graf ve ML çalışıyor demektir. Buradaki sayılar sahte, rapora girmez. Gerçek veriye geçerken `rm -rf data/parquet data/stream_in data/stream_out results` ile eski çıktıları silin.
 
-## 3. Kafka + stream replay + 3RR alarmları
+## Gerçek veri
+
+Veri: https://dumps.wikimedia.org/other/mediawiki_history/ (CC0). İlk ay için kullandığımız dosya:
+
+```
+mkdir -p data/raw && cd data/raw
+wget -c https://dumps.wikimedia.org/other/mediawiki_history/2026-10/enwiki/2026-10.enwiki.2026-01.tsv.bz2
+cd ../..
+```
+
+Dosya yaklaşık 555 MB (sıkıştırılmış). Dosyada başlık satırı yok, sütun adları `src/cols.txt` içinde. Başka bir snapshot kullanırsanız sütun sayısı değişmiş olabilir, `python src/00_check_columns.py data/raw/DOSYA.tsv.bz2` ile kontrol edin.
+
+Çalıştırma sırası:
+
+```
+export LOCAL=1 PYTHONPATH=src DRIVER_MEM=3g SHUFFLE_PARTS=32 CORES=2
+python src/01_to_parquet.py
+python src/02_sanity.py
+python src/03_reverts.py
+python src/04_editwar.py
+```
+
+`DRIVER_MEM` bilgisayarınızın RAM'inden en az 1-2 GB düşük olmalı, aksi halde Spark `OutOfMemoryError` verir. İlk dönüşüm bizde 2 çekirdekle yaklaşık 2 dakika sürdü.
+
+İki tanım var ve bunlar sonuçları doğrudan etkiliyor:
+
+- Sadece makaleler alınıyor (`page_namespace = 0`). Başka isim alanlarını da istiyorsanız `NAMESPACES=all` yazın. Almayınca WP:AIV, WP:ANI gibi duyuru panoları, botların temizliği yüzünden "tamamı geri alınmış" görünüp sonuçları bozuyordu.
+- Sadece taze geri almalar sayılıyor: geri alınan düzenleme en geç 7 gün içinde geri alınmış olmalı. Değiştirmek için `MAX_REVERT_SECS` (saniye cinsinden, 0 yazarsanız filtre kalkar).
+
+Edit war tanımımız: aynı sayfada, aynı gün, iki kullanıcının birbirini iki yönde de geri alması. Botlar hariç. 3RR toplu işte takvim günü bazında, streaming'de 24 saatlik kayan pencereyle hesaplanıyor. Bu yaklaşık bir hesap, gerçek kural aynı içeriğin tekrar geri alınmasına bakıyor.
+
+## Kafka ve streaming
+
 ```
 docker compose up -d
+sleep 20
 docker exec kafka /opt/kafka/bin/kafka-topics.sh --create --topic reverts --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
-python src/05_producer.py --rate 1000 --limit 100000      # bir terminalde
-python src/06_stream_alerts.py --source kafka --duration 120   # diğer terminalde
 ```
-İlk çalıştırmada Spark Kafka paketini internetten indirir (1-2 dk). Çıktı: alarm sayıları, throughput, gecikme (`results/stream_metrics.csv`, `data/stream_out/alerts`). Bu bölüm sandbox'ta CANLI test edilemedi; hata alırsanız önce `docker ps` ile Kafka'nın çalıştığına, sonra `localhost:9092`'ye bakın. Kafka'sız deneme: `--to-dir` / `--source dir`.
-**Dürüst not:** bu "canlı akış" değil, tarihsel verinin yeniden akıtılmasıdır (raporda böyle yazın).
 
-## 4. Graf
-```
-python src/07_graph.py --engine networkx        # önce bunu
-python src/07_graph.py --engine graphframes     # proposal'daki araç (test edilmedi; olmazsa networkx'le devam, raporda belirtin)
-```
-Kullanıcı adları hash'lenerek yazılır.
+İki terminal açın. Birincide dinleyiciyi başlatın:
 
-## 5. Tahmin modeli (ML) — ana soru: "yarın bu sayfada edit war olur mu?"
 ```
-python src/08_ml.py --mode all      # tüm aday sayfalar
-python src/08_ml.py --mode onset    # sadece 14 gündür sakin sayfalar: yeni savaş başlangıcı (asıl özgün kısım)
+python src/06_stream_alerts.py --source kafka --duration 200
 ```
-Zamana göre train/test ayrımı, sınıf ağırlığı, baseline'lar (kural, persist) ve PR-AUC / precision@k / lift var. Accuracy kullanmayın (sınıflar çok dengesiz). Pozitif sayısı azsa uyarı verir → 3–6 ay veriye çıkın. Modelin baseline'ı geçmemesi de dürüstçe raporlanacak geçerli bir sonuçtur.
 
-## 6. Ölçekleme karşılaştırması (Progress Plan: tek düğüm vs çok çekirdek vs çok düğüm)
-Tek makine:
-```
-SIZE_LABEL=1month ./run_benchmarks.sh      # Pandas, Spark 1/2/4/tüm çekirdek -> results/benchmarks.csv + grafik
-```
-3 ve 6 ay için aynı adımları (01, 03) yeni veriyle çalıştırıp `SIZE_LABEL=3month` verin. Pandas'ın RAM'e sığmaması (MemoryError) da bir bulgudur.
+İlk çalıştırmada Kafka paketini indirir. Yaklaşık 60 saniye sonra ikinci terminalde olayları basın:
 
-### Çok düğümlü (multi-node) — hocanın istediği kısım
-Seçenek A (önerilen, ~30–60 dk): **Google Cloud Dataproc** (yeni hesapta ücretsiz kredi var; ITU'nun sunduğu bir küme varsa hocaya/bölüme sorun, ücretsiz olabilir).
-Aşağıdaki komutlar TEST EDİLMEDİ; Google'ın güncel dokümanına göre kontrol edin (gcloud kurulu ve `gcloud auth login` yapılmış olmalı):
 ```
-gsutil mb gs://BUCKET_ADI
-gsutil -m cp -r data/parquet/revisions gs://BUCKET_ADI/data/parquet/revisions
-gcloud dataproc clusters create wiki --region=europe-west1 --num-workers=2 \
-  --master-machine-type=n2-standard-4 --worker-machine-type=n2-standard-4 --image-version=2.2-debian12
-gcloud dataproc jobs submit pyspark src/03_reverts.py --cluster=wiki --region=europe-west1 \
-  --py-files=src/common.py --properties=spark.executorEnv.DATA_DIR=gs://BUCKET_ADI/data \
-  -- 
-# (DATA_DIR ve MODE_LABEL ortam değişkenlerini job'a geçirmek için dokümandaki 'properties' yöntemine bakın;
-#  MODE_LABEL="spark-3node" SIZE_LABEL="3month" olmalı ki grafikte ayrı çıksın)
-gcloud dataproc clusters delete wiki --region=europe-west1   # BİTİNCE MUTLAKA SİL (para yazar)
+python src/05_producer.py --rate 1000 --limit 100000
 ```
-Not: kümede `LOCAL=1` KULLANMAYIN. Dataproc'un Spark sürümü (3.5 ya da 4) pyspark kurulumunuzdan farklıysa kodda paket seçimi (`common.py`) kümenin sürümüne göre davranır; sorun olursa bana hata mesajını gönderin.
-Seçenek B: İki bilgisayar/VM'de Spark standalone (master + worker). Daha çok uğraştırır; A yoksa.
-Raporda şunları yazın: makine tipleri, düğüm sayısı, süreler, ve (varsa) neden hızlanma doğrusal olmadığı (shuffle, ağ).
 
-## 7. Progress report'a koyacaklarınız
-- Kurulum + pipeline şeması, gerçek veri boyutu (dosya adı, GB, satır sayısı, Parquet boyutu)
-- 02_sanity özeti, edit war tanımı (3 kişi oturup DONDURUN) ve ilk tartışmalı sayfalar
-- Kafka replay: throughput + gecikme + örnek alarmlar
-- Ölçekleme tablosu/grafiği (`results/*.png`)
-- Graf: topluluk sayısı, en merkezi (hash'li) düğümler
-- ML: baseline ile karşılaştırma tablosu (`results/ml_results.csv`)
-- Sınırlılıklar: yeniden akıtma ≠ canlı, 3RR günlük yaklaşım, bot tanımı, silinmiş revizyon hatası
+Dinleyici bitince alarm sayılarını, işleme hızını ve gecikmeyi yazar. Ham alarm sayısı kayan pencere yüzünden şişiyor, raporda (sayfa, kullanıcı) bazında tekilleştirilmiş sayıyı kullanın. Bu bir yeniden oynatma (replay), canlı veri değil. İşi bitince `docker compose stop` ile Kafka'yı durdurup RAM'i geri alın.
 
-## Ortam değişkenleri
-`LOCAL=1` (yerel Spark), `DATA_DIR` (veri kökü, gs:// olabilir), `DRIVER_MEM`, `SHUFFLE_PARTS`, `CORES`, `COLS_FILE`, `MODE_LABEL`, `SIZE_LABEL`.
+## Graf ve ML
+
+```
+python src/07_graph.py --engine networkx
+python src/08_ml.py --mode all
+python src/08_ml.py --mode onset
+```
+
+`08_ml.py` bir sayfada ertesi gün edit war olup olmayacağını tahmin ediyor. Eğitim ve test zamana göre ayrılıyor, verinin ilk 14 günü atılıyor. `onset` modu sadece son 14 gündür sakin olan sayfalara bakıyor, yani "yeni bir savaş başlayacak mı" sorusu. Sonuçlar `results/ml_results.csv` içine yazılır. Kullandığımız ölçüler PR-AUC ve lift@k; accuracy bilerek yok, çünkü pozitif sınıf çok az.
+
+İlk ayın sonuçlarında modeller rastgeleden çok iyi ama basit baseline'ları (örneğin "bugün savaş varsa yarın da var") PR-AUC'de geçemiyor. Eğitim penceresi çok kısa olduğu için bu şaşırtıcı değil, 3 aylık veriyle tekrar bakacağız.
+
+`--engine graphframes` seçeneği de var ama denemedik.
+
+## Süre karşılaştırması
+
+```
+SIZE_LABEL=1month ./run_benchmarks.sh
+```
+
+Pandas ile Spark'ı 1, 2, 4 ve tüm çekirdekle çalıştırıp `results/benchmarks.csv` ve grafiklere yazar. Çok düğümlü çalıştırma (Dataproc) için henüz bir şey denemedik.
+
+## Bilinen sorunlar
+
+- 4,8 GB RAM'de 3 aylık verinin revert adımı zorlanabilir. Zorlanırsa bu zaten çok düğümlü çalıştırmanın gerekçesi.
+- `Deaths in 2026` gibi liste sayfaları çok editörün aynı anda düzenlediği yerler, yüksek M değeri her zaman gerçek bir savaş demek değil.
+- "İttifak" grafı sadece aynı sayfada aynı kişiyi geri alanları bağlıyor, koordinasyon iddiası değil. Kullanıcı kimlikleri çıktılarda hash'li.
+- Veri (`data/`) ve sonuçlar (`results/`) repoda yok, herkes kendi bilgisayarında üretiyor.
