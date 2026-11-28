@@ -1,0 +1,10 @@
+pyspark==3.5.3
+pandas
+pyarrow
+duckdb
+matplotlib
+networkx
+scipy
+setuptools
+kafka-python
+graphframes-py
