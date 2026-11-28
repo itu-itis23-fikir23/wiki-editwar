@@ -82,7 +82,7 @@ def build_table(spark, use_graph=True):
         gf = spark.read.parquet(graph_path).select(
             "ukey", "pagerank", "alliance_community", "out_degree"
         )
-        rev = rev.join(gf, "ukey", "left")
+        rev = rev.join(F.broadcast(gf), "ukey", "left")
         has_graph = True
     else:
         rev = (
@@ -231,7 +231,7 @@ def main():
 
     cut = mn + int((mx - mn) * a.train_frac)
     cut_date = spark.range(1).select(F.date_add(F.lit(EPOCH), int(cut))).first()[0]
-    train = cand.filter(F.col("day_num") < cut)
+    train = cand.filter(F.col("day_num") < cut).cache()
     test = cand.filter(F.col("day_num") > cut).cache()
     ntr, nte = train.count(), test.count()
     ptr, pte = train.filter("label=1").count(), test.filter("label=1").count()
@@ -273,7 +273,7 @@ def main():
         feats += ["conflict", "conflict_7", "conflict_14"]  # onset modunda hepsi 0 -> kullanılmaz
 
     wpos = (ntr - ptr) / float(max(ptr, 1))
-    train = train.withColumn("w", F.when(F.col("label") == 1, F.lit(wpos)).otherwise(F.lit(1.0)))
+    train = train.withColumn("w", F.when(F.col("label") == 1, F.lit(wpos)).otherwise(F.lit(1.0))).cache()
     asm = VectorAssembler(inputCols=feats, outputCol="raw", handleInvalid="keep")
     sc = StandardScaler(inputCol="raw", outputCol="features", withMean=False, withStd=True)
     lr = Pipeline(stages=[asm, sc, LogisticRegression(labelCol="label", weightCol="w", maxIter=60, regParam=0.01)])
