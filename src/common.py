@@ -2,7 +2,7 @@
 
 Ortam değişkenleri (hepsi opsiyonel):
   LOCAL=1         -> Spark'ı yerelde (local[*]) çalıştır. Kümede (spark-submit --master ...) BUNU KOYMAYIN.
-  DATA_DIR=data   -> Verinin kök klasörü. Kümede gs://bucket/data gibi ortak bir yol verin.
+  DATA_DIR=data   -> Verinin kök klasörü. Kümede s3a://, gs:// veya hdfs:// gibi ortak bir yol verin.
   DRIVER_MEM=4g   -> Spark driver belleği (RAM'inizden en az 3-4 GB eksik yazın).
   CORES=2         -> local[2] (çekirdek ölçekleme deneyi için; LOCAL yerine geçer)
   SHUFFLE_PARTS=32 -> shuffle bölüm sayısı (büyük veride 64-200'e çıkarın).
@@ -16,11 +16,17 @@ RESULTS_DIR = os.environ.get("RESULTS_DIR", "results")
 
 
 def path(*parts):
-    """DATA_DIR altında yol üretir (gs:// ve hdfs:// ile de çalışır)."""
+    """DATA_DIR altında yol üretir (s3a://, gs:// ve hdfs:// ile de çalışır)."""
     return "/".join([DATA_DIR.rstrip("/")] + list(parts))
 
 
-def get_spark(app="wiki-editwar", cores=None, extra_packages=None):
+def get_spark(
+    app="wiki-editwar",
+    cores=None,
+    extra_packages=None,
+    enable_hive=False,
+    disable_broadcast=False,
+):
     from pyspark.sql import SparkSession
 
     b = SparkSession.builder.appName(app)
@@ -30,12 +36,37 @@ def get_spark(app="wiki-editwar", cores=None, extra_packages=None):
         b = b.master(f"local[{cores}]")
     elif os.environ.get("LOCAL"):
         b = b.master("local[*]")
-    b = (b.config("spark.driver.memory", os.environ.get("DRIVER_MEM", "4g"))
-          .config("spark.sql.shuffle.partitions", os.environ.get("SHUFFLE_PARTS", "32"))
-          .config("spark.ui.showConsoleProgress", "false")
-          .config("spark.sql.session.timeZone", "UTC"))
+
+    b = (
+        b.config("spark.driver.memory", os.environ.get("DRIVER_MEM", "4g"))
+        .config("spark.sql.shuffle.partitions", os.environ.get("SHUFFLE_PARTS", "32"))
+        .config("spark.sql.sources.bucketing.enabled", "true")
+        .config("spark.sql.bucketing.coalesceBucketsInJoin.enabled", "true")
+        .config("spark.sql.requireAllClusterKeysForCoPartition", "false")
+        .config("spark.ui.showConsoleProgress", "false")
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.jars.ivy", os.environ.get("SPARK_IVY_DIR", "/tmp/.ivy2"))
+    )
+
+    if enable_hive:
+        wh_dir = os.path.abspath(path("warehouse"))
+        meta_dir = os.path.abspath(path("metastore_db"))
+        os.makedirs(wh_dir, exist_ok=True)
+        b = (
+            b.config("spark.sql.warehouse.dir", wh_dir)
+            .config(
+                "javax.jdo.option.ConnectionURL",
+                f"jdbc:derby:;databaseName={meta_dir};create=true",
+            )
+            .enableHiveSupport()
+        )
+
+    if disable_broadcast:
+        b = b.config("spark.sql.autoBroadcastJoinThreshold", "-1")
+
     if extra_packages:
         b = b.config("spark.jars.packages", ",".join(extra_packages))
+
     spark = b.getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
@@ -51,11 +82,16 @@ def kafka_package():
 
 
 def graphframes_package():
+    """Kurulu PySpark sürümüne uygun GraphFrames JAR koordinatı."""
     import pyspark
 
     v = pyspark.__version__
-    if int(v.split(".")[0]) >= 4:
+    major = int(v.split(".")[0])
+    minor = int(v.split(".")[1])
+    if major >= 4:
         return "io.graphframes:graphframes-spark4_2.13:0.9.2"
+    if major == 3 and minor >= 5:
+        return "graphframes:graphframes:0.8.3-spark3.5-s_2.12"
     return "io.graphframes:graphframes-spark3_2.12:0.9.2"
 
 
@@ -82,7 +118,7 @@ class Timer:
 
 
 def add_ukey(df, cols):
-    """Kullanıcı anahtarı: kayıtlıysa user id, anonimse (IP) kullanıcı adı.
+    """Kullanıcı anahtarı: kayıtlıysa user id, anonimse (IP / temp account) kullanıcı adı.
 
     Anonim editörleri atmamak için gerekli (event_user_id onlarda null).
     """
@@ -96,10 +132,33 @@ def add_ukey(df, cols):
     if name_col is None:
         return df.withColumn("ukey", F.col("event_user_id").cast("string"))
     return df.withColumn(
-        "ukey", F.coalesce(F.col("event_user_id").cast("string"), F.col(name_col)))
+        "ukey", F.coalesce(F.col("event_user_id").cast("string"), F.col(name_col))
+    )
 
 
-def is_bot_expr():
+def _is_nonempty_array_str(col_name):
     from pyspark.sql import functions as F
 
-    return F.coalesce(F.col("event_user_is_bot_by"), F.lit("array()")) != F.lit("array()")
+    c = F.trim(F.coalesce(F.col(col_name), F.lit("")))
+    return (c != "") & (c != "array()")
+
+
+def is_bot_expr(cols=None):
+    """Hem gerçek MediaWiki TSV (NULL/'' veya 'name,group') hem sentetik ('array()') formatla uyumlu bot kontrolü."""
+    from pyspark.sql import functions as F
+
+    expr = None
+    for c in ("event_user_is_bot_by", "event_user_is_bot_by_historical"):
+        if cols is None or c in cols:
+            cond = _is_nonempty_array_str(c)
+            expr = cond if expr is None else (expr | cond)
+    return expr if expr is not None else F.lit(False)
+
+
+def has_prior_block_expr(cols=None):
+    """Kullanıcının geçmişte engel (block) alıp almadığını kontrol eder."""
+    from pyspark.sql import functions as F
+
+    if cols is not None and "event_user_blocks_historical" not in cols:
+        return F.lit(False)
+    return _is_nonempty_array_str("event_user_blocks_historical")
