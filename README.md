@@ -168,7 +168,7 @@ PageRank'te en üstteki 10 kullanıcının hepsi çok yüksek out-degree'li (3 a
 2. Grafı anlamlı hâle getirmek: kenarları sadece edit war sayfa-günleriyle sınırlamak (şu an tüm revertler var). Ardından GraphFrames ile networkx'in süre karşılaştırması.
 3. Kafka yük testinde ara hızlar (2.000, 3.000 olay/sn) ve tekrar, sürdürülebilir hız sınırını daraltmak için.
 4. İsteğe bağlı: `01_to_parquet.py`'yi 1/2/4/8 çekirdekle ölçmek (her seferinde Parquet'i silip yeniden yazmak gerekir, yaklaşık 25-30 dakika), bucketed ölçümünü 3 kez tekrarlamak.
-5. İlerleme dokümanını bu sonuçlarla güncellemek ve progress report'u yazmak.
+5. Progress report'u yazmak.
 6. Graf sızıntısı konusunu ekiple konuşmak: ML'de PageRank kalacak mı?
 7. Proposal'daki `[...]` boşluklarını doldurmak (dosya adı, boyut gibi).
 
