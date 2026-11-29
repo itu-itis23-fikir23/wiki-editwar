@@ -1,0 +1,40 @@
+26/11/29 22:30:23 WARN Utils: Your hostname, doga resolves to a loopback address: 127.0.1.1; using 10.255.255.254 instead (on interface lo)
+26/11/29 22:30:23 WARN Utils: Set SPARK_LOCAL_IP if you need to bind to another address
+Setting default log level to "WARN".
+To adjust logging level use sc.setLogLevel(newLevel). For SparkR, use setLogLevel(newLevel).
+26/11/29 22:30:24 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/11/29 22:30:43 WARN TaskSetManager: Stage 51 contains a task of very large size (2869 KiB). The maximum recommended task size is 1000 KiB.
+26/11/29 22:30:44 WARN TaskSetManager: Stage 52 contains a task of very large size (2869 KiB). The maximum recommended task size is 1000 KiB.
+conflict kenarı: 278596 | alliance kenarı: 12577 | end_date=None
+düğüm: 201518 kenar: 278596 | karşılıklı bileşen: 1138 | ittifak topluluğu: 1470
+[bench] conflict_graph | networkx | current | 19.7s end_date=None
+
+PageRank'e göre en merkezi 10 düğüm (hash'li):
++----------+---------------------+----------------+------------------+---------+----------+
+|id        |pagerank             |mutual_component|alliance_community|in_degree|out_degree|
++----------+---------------------+----------------+------------------+---------+----------+
+|394fe2335d|0.0011428906665957323|0               |1                 |462      |6426      |
+|96f7c4b82b|0.001032826858747949 |0               |1                 |437      |6157      |
+|e70be2b2cf|8.597904488687983E-4 |0               |1                 |329      |3602      |
+|39613de80f|7.417356895502367E-4 |0               |1                 |258      |3227      |
+|04b74bb045|4.663537665353314E-4 |0               |1                 |184      |1246      |
+|cf6ba40325|4.6159572196221085E-4|0               |1                 |186      |1418      |
+|a8ba9abcf4|4.1668344128516384E-4|0               |1                 |152      |1347      |
+|37a00fb0c1|3.9247295311513206E-4|0               |1                 |176      |2439      |
+|938087b2db|3.8288495048811037E-4|0               |1                 |150      |2042      |
+|2686de12cf|3.7922798464471585E-4|0               |1                 |135      |1362      |
++----------+---------------------+----------------+------------------+---------+----------+
+only showing top 10 rows
+
+En büyük ittifak toplulukları (boyut):
++------------------+-----+
+|alliance_community|count|
++------------------+-----+
+|                 1| 2131|
+|                32|   33|
+|                13|   20|
+|                38|   18|
+|                14|   17|
++------------------+-----+
+only showing top 5 rows
+

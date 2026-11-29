@@ -1,0 +1,13 @@
+Warning: Ignoring non-Spark config property: javax.jdo.option.ConnectionURL
+26/11/29 21:07:53 WARN Utils: Your hostname, doga resolves to a loopback address: 127.0.1.1; using 10.255.255.254 instead (on interface lo)
+26/11/29 21:07:53 WARN Utils: Set SPARK_LOCAL_IP if you need to bind to another address
+Setting default log level to "WARN".
+To adjust logging level use sc.setLogLevel(newLevel). For SparkR, use setLogLevel(newLevel).
+26/11/29 21:07:54 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
+26/11/29 21:07:56 WARN HiveConf: HiveConf of name hive.stats.jdbc.timeout does not exist
+26/11/29 21:07:56 WARN HiveConf: HiveConf of name hive.stats.retries.wait does not exist
+26/11/29 21:07:58 WARN ObjectStore: Version information not found in metastore. hive.metastore.schema.verification is not enabled so recording the schema version 2.3.0
+26/11/29 21:07:58 WARN ObjectStore: setMetaStoreSchemaVersion called but recording version is disabled: version = 2.3.0, comment = Set by MetaStore fikir@127.0.1.1
+[plan] source=bucketed | join=SortMergeJoin | shuffle_exchanges=0
+revert sayısı: 555880
+[bench] revert_selfjoin | spark-local-bucketed | 3month | 13.4s src=bucketed,exchanges=0

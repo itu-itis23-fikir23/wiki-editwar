@@ -34,8 +34,8 @@ SCHEMA = T.StructType([
 ])
 
 
-def write_alerts(batch_df, batch_id):
-    out = C.path("stream_out", "alerts")
+def write_alerts(batch_df, batch_id, name="q"):
+    out = C.path("stream_out", "alerts", name)  # her sorgu kendi klasorune yazar (yaris durumunu onler)
     now_ms = int(time.time() * 1000)
     (batch_df.withColumn("latency_ms", F.lit(now_ms) - F.col("max_ingest_ms"))
              .withColumn("batch_id", F.lit(batch_id))
@@ -91,7 +91,7 @@ def main():
     cp = C.path("stream_out", "_checkpoints")
     queries = []
     for name, df in (("rr3", rr3), ("war", pair)):
-        q = (df.writeStream.outputMode("update").foreachBatch(write_alerts)
+        q = (df.writeStream.outputMode("update").foreachBatch(lambda d, i, n=name: write_alerts(d, i, n))
                .option("checkpointLocation", f"{cp}/{name}").queryName(name).trigger(**trig).start())
         queries.append(q)
 
@@ -114,7 +114,7 @@ def main():
         inp = sum(p["numInputRows"] for p in prog)
         dur = sum(p["durationMs"].get("triggerExecution", 0) for p in prog) / 1000.0
         rows.append((q.name, inp, round(inp / dur, 1) if dur else 0))
-    out = spark.read.parquet(C.path("stream_out", "alerts"))
+    out = spark.read.parquet(C.path("stream_out", "alerts", "*"))
     print("\nalarm sayıları:")
     out.groupBy("type").agg(F.count("*").alias("n_alerts"),
                             F.countDistinct("page_id").alias("pages"),

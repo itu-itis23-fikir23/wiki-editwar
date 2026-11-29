@@ -1,0 +1,94 @@
+=== hiz=100 olay/sn, 6000 olay, topic=reverts_100_230603 ===
+WARNING: Due to limitations in metric names, topics with a period ('.') or underscore ('_') could collide. To avoid issues it is best to use either, but not both.
+Created topic reverts_100_230603.
+gönderilen: 5500  (100/sn)
+gönderilen: 6000  (100/sn)
+bitti: 6000 olay, 60.0 sn, ortalama 100/sn
+	org.apache.kafka#kafka-clients;3.4.1 from central in [default]
+	org.apache.spark#spark-sql-kafka-0-10_2.12;3.5.3 from central in [default]
+	org.apache.spark#spark-token-provider-kafka-0-10_2.12;3.5.3 from central in [default]
+	org.lz4#lz4-java;1.8.0 from central in [default]
+	org.slf4j#slf4j-api;2.0.7 from central in [default]
+	org.xerial.snappy#snappy-java;1.1.10.5 from central in [default]
+	---------------------------------------------------------------------
+	|                  |            modules            ||   artifacts   |
+	|       conf       | number| search|dwnlded|evicted|| number|dwnlded|
+	---------------------------------------------------------------------
+	|      default     |   11  |   0   |   0   |   0   ||   11  |   0   |
+	---------------------------------------------------------------------
+:: retrieving :: org.apache.spark#spark-submit-parent-7a7c5403-14a4-4b89-84b3-99ebc4eb1ac2
+	confs: [default]
+	0 artifacts copied, 11 already retrieved (0kB/10ms)
+
+alarm sayıları:
++----+--------+-----+--------------+--------------+
+|type|n_alerts|pages|avg_latency_ms|max_latency_ms|
++----+--------+-----+--------------+--------------+
+| WAR|    3575|  133|        2683.0|          6732|
+| 3RR|    4758|  190|        3009.0|          5403|
++----+--------+-----+--------------+--------------+
+
+işleme hızı (satır/sn, sorgu başına): [('rr3', 6000, 174.3), ('war', 6000, 131.1)]
+=== hiz=1000 olay/sn, 60000 olay, topic=reverts_1000_230933 ===
+WARNING: Due to limitations in metric names, topics with a period ('.') or underscore ('_') could collide. To avoid issues it is best to use either, but not both.
+Created topic reverts_1000_230933.
+gönderilen: 55000  (1000/sn)
+gönderilen: 60000  (1000/sn)
+bitti: 60000 olay, 60.0 sn, ortalama 1000/sn
+	org.apache.kafka#kafka-clients;3.4.1 from central in [default]
+	org.apache.spark#spark-sql-kafka-0-10_2.12;3.5.3 from central in [default]
+	org.apache.spark#spark-token-provider-kafka-0-10_2.12;3.5.3 from central in [default]
+	org.lz4#lz4-java;1.8.0 from central in [default]
+	org.slf4j#slf4j-api;2.0.7 from central in [default]
+	org.xerial.snappy#snappy-java;1.1.10.5 from central in [default]
+	---------------------------------------------------------------------
+	|                  |            modules            ||   artifacts   |
+	|       conf       | number| search|dwnlded|evicted|| number|dwnlded|
+	---------------------------------------------------------------------
+	|      default     |   11  |   0   |   0   |   0   ||   11  |   0   |
+	---------------------------------------------------------------------
+:: retrieving :: org.apache.spark#spark-submit-parent-d97816b8-76b6-41e2-bba2-a88f5efa817b
+	confs: [default]
+	0 artifacts copied, 11 already retrieved (0kB/9ms)
+
+alarm sayıları:
++----+--------+-----+--------------+--------------+
+|type|n_alerts|pages|avg_latency_ms|max_latency_ms|
++----+--------+-----+--------------+--------------+
+| WAR|   40784| 1476|        2830.0|          6301|
+| 3RR|   49096| 1850|        2996.0|          8785|
++----+--------+-----+--------------+--------------+
+
+işleme hızı (satır/sn, sorgu başına): [('rr3', 60000, 1277.7), ('war', 60000, 1138.9)]
+=== hiz=10000 olay/sn, 300000 olay, topic=reverts_10000_231302 ===
+WARNING: Due to limitations in metric names, topics with a period ('.') or underscore ('_') could collide. To avoid issues it is best to use either, but not both.
+Created topic reverts_10000_231302.
+gönderilen: 250000  (9999/sn)
+gönderilen: 300000  (10000/sn)
+bitti: 300000 olay, 30.0 sn, ortalama 9998/sn
+	org.apache.kafka#kafka-clients;3.4.1 from central in [default]
+	org.apache.spark#spark-sql-kafka-0-10_2.12;3.5.3 from central in [default]
+	org.apache.spark#spark-token-provider-kafka-0-10_2.12;3.5.3 from central in [default]
+	org.lz4#lz4-java;1.8.0 from central in [default]
+	org.slf4j#slf4j-api;2.0.7 from central in [default]
+	org.xerial.snappy#snappy-java;1.1.10.5 from central in [default]
+	---------------------------------------------------------------------
+	|                  |            modules            ||   artifacts   |
+	|       conf       | number| search|dwnlded|evicted|| number|dwnlded|
+	---------------------------------------------------------------------
+	|      default     |   11  |   0   |   0   |   0   ||   11  |   0   |
+	---------------------------------------------------------------------
+:: retrieving :: org.apache.spark#spark-submit-parent-6c732911-7a77-41b7-824c-e7fb770212f1
+	confs: [default]
+	0 artifacts copied, 11 already retrieved (0kB/16ms)
+
+alarm sayıları:
++----+--------+-----+--------------+--------------+
+|type|n_alerts|pages|avg_latency_ms|max_latency_ms|
++----+--------+-----+--------------+--------------+
+| WAR|  200803| 6927|       12826.0|         26841|
+| 3RR|  243211| 8711|        8038.0|         32576|
++----+--------+-----+--------------+--------------+
+
+işleme hızı (satır/sn, sorgu başına): [('rr3', 300000, 3413.1), ('war', 300000, 4108.2)]
+BITTI
