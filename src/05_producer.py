@@ -9,7 +9,7 @@ Kullanım:
   python src/05_producer.py --to-dir data/stream_in --limit 20000
 
 Her mesaj: key=page_id (aynı sayfa aynı partition'a düşer), value=JSON
-  {page_id, revert_ts, reverter, reverted, ingest_ms}
+  {page_id, revert_ts, reverter, reverted, reverting_rev, ingest_ms}
 ingest_ms = mesajın üretildiği an (gecikme ölçümü için).
 Not: bu 'canlı veri' DEĞİL, tarihsel verinin yeniden akıtılmasıdır (stream replay).
 """
@@ -25,14 +25,14 @@ import common as C
 
 def load(limit):
     p = C.path("parquet", "reverts")
-    df = pd.read_parquet(p, columns=["page_id", "revert_ts", "reverter", "reverted",
+    df = pd.read_parquet(p, columns=["page_id", "revert_ts", "reverter", "reverted", "reverting_rev",
                                      "reverter_is_bot", "reverted_is_bot"])
     df = df[~df.reverter_is_bot & ~df.reverted_is_bot]
     df = df.sort_values("revert_ts")
     if limit:
         df = df.head(limit)
     df["revert_ts"] = df["revert_ts"].dt.strftime("%Y-%m-%d %H:%M:%S")
-    return df[["page_id", "revert_ts", "reverter", "reverted"]].to_dict("records")
+    return df[["page_id", "revert_ts", "reverter", "reverted", "reverting_rev"]].to_dict("records")
 
 
 def main():
