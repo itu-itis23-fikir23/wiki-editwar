@@ -1,4 +1,4 @@
-# defne/cluster: 3RR düzeltmesi ve simüle çok düğümlü küme (Defne)
+# defne/cluster: 3RR düzeltmesi, simüle küme ve GCP Dataproc'ta ilk çok düğümlü çalıştırma (Defne)
 
 Bu dal `doga/duzeltmeler`'den açıldı. Doğa'nın aşağıdaki README'si olduğu gibi duruyor; bu bölüm sadece bu dalda eklenenleri anlatıyor.
 
@@ -42,9 +42,33 @@ Aynı 3 aylık dosyalar (2026-01/02/03), Windows WSL2 Ubuntu 24.04, WSL'e 48 GB 
 
 **Bu makinede yerel süreler (3 ay):** to_parquet 56,1 sn (`local[*]`, 16 çekirdek), self-join 5,5 sn / bucketed 4,5 sn, Pandas 4,4 sn (tepe bellek 3,8 GB). Bu makinede Pandas 3 ayda Spark kadar hızlı ve belleği rahat yetiyor; "Spark neden gerekli" argümanı 3 aylık tek makine sonucundan çıkmıyor.
 
+### 4. Gerçek bulut kümesi: GCP Dataproc (ilk ölçüm)
+
+Aynı kod (bu dal, `e3a6dc4`), aynı 3 aylık dosyalar, bu sefer gerçek ayrı makinelerde: Dataproc 2.2 (Spark 3.5, YARN), `europe-west1`, 1 master + 3 worker, hepsi `n2-standard-2` (2 vCPU, 8 GB), 50 GB pd-standard disk. Veri Cloud Storage'da (`DATA_DIR=gs://...`). Executor sayısı `SPARK_CONF` ile 1/2/3 (her biri 2 çekirdek, 4 GB). Tek tekrar. Ham CSV: `reports/3month/benchmarks_dataproc.csv`.
+
+| adım | 1 exec | 2 exec | 3 exec | T1/T3 | (simüle küme T1/T3) |
+|---|---|---|---|---|---|
+| TSV → Parquet | 734,9 sn | 423,8 sn | 309,6 sn | **2,37x** | 2,12x |
+| bucketed tablo yazma | 145,1 sn | 82,1 sn | 75,1 sn | 1,93x | 1,83x |
+| revert self-join | 62,3 sn | 44,3 sn | 36,9 sn | **1,69x** | 1,33x |
+| revert self-join (bucketed, 0 shuffle) | 51,8 sn | 38,4 sn | 33,3 sn | 1,55x | ~1,0x |
+
+Sayılar her koşuda aynı (10.480.802 revizyon, 555.880 revert).
+
+- Gerçek kümede ölçekleme simüle kümeden daha iyi: Parquet 3 kat kaynakla 2,37 kat, self-join 1,69 kat (simülede 1,33). Düğümler artık CPU ve diski paylaşmıyor; ayrıca iş daha uzun sürdüğü için sabit maliyetlerin payı küçük.
+- Mutlak süreler simüle kümeden ve yerelden çok daha uzun (aynı 2 çekirdekle Parquet 735 sn'ye karşı 179 sn). Muhtemel nedenler: `n2-standard-2`'nin 2 vCPU'su tek fiziksel çekirdeğin iki thread'i; 50 GB pd-standard diskin okuma/yazma hızı çok düşük (Google da bu konuda uyarıyor); veri ağ üzerinden Cloud Storage'dan okunup yazılıyor. Bunları ayrı ayrı ölçmedik.
+- Bucketed join her executor sayısında daha hızlı (%10–17), ama simülede gördüğümüzden (%16–35) büyük değil. "Gerçek ağda bucketing'in kazancı artar" beklentisi 3 aylık veride doğrulanmadı; bu boyutta shuffle edilen veri küçük, süreyi disk ve Cloud Storage erişimi belirliyor olabilir.
+- Maliyet: küme ~50 dakika açık kaldı, deneme kredisinden düştü.
+
+**Dataproc'ta tekrar çalıştırmak için dikkat (bize çıkan sorunlar):**
+1. Yeni projelerde varsayılan hizmet hesabının yetkisi yok, küme kurulmuyor. `roles/dataproc.worker` (proje) ve bucket'ta `roles/storage.objectAdmin` verin.
+2. Dataproc 2.2 kümeleri varsayılan olarak sadece iç IP'li; makineler GitHub'a çıkamıyor. Kodu Cloud Shell'den bucket'a kopyalayıp master'da oradan alın (`gcloud storage cp -r`).
+3. YARN'da executor sayısı `spark.cores.max` ile değil `spark.executor.instances` ile ayarlanır: `SPARK_MASTER=yarn SPARK_CONF="spark.dynamicAllocation.enabled=false;spark.executor.instances=N;spark.executor.cores=2;spark.executor.memory=4g"`, betikler `spark-submit` ile.
+4. Kümeyi `--max-idle=1h` ile kurun ve iş bitince silin.
+
 ### Sıradaki / konuşulacaklar
 
-1. Ölçümleri 3 tekrarla yenilemek (`REPS=3`), ardından aynı betikle gerçek bulut kümesi (GCP Dataproc; `DATA_DIR=gs://...`, master YARN).
+1. Ölçümleri 3 tekrarla yenilemek (`REPS=3`), simülede ve Dataproc'ta; Dataproc'ta daha hızlı disk (pd-balanced / daha büyük disk) ile tekrar.
 2. Veriyi büyütmek (6–12 ay); self-join ancak o zaman anlamlı ölçeklenir.
 3. **Kavga tanımı:** şu anki tanım (aynı gün karşılıklı ≥1 revert, geçici hesap/IP dahil) vandalizm temizliğini de "edit war" sayıyor. Graftaki merkezi düğümlerin devriye hesaplarına benzemesi ve controversial listesiyle düşük eşleşme muhtemelen bundan. Ekipçe karar verilmeli (ör. kayıtsız hesapları dışlamak, her yönde ≥2 revert istemek).
 4. Kafka yük testini 3RR düzeltmesiyle tekrar koşmak.
