@@ -1,0 +1,53 @@
+# SİMÜLE çok düğümlü Spark kümesi (tek makinede Docker ile): 1 master + 3 worker (2'şer çekirdek) + driver.
+# Raporda "tek makinede Docker ile simüle edilmiş küme" diye belirtilmeli: düğümler aynı CPU/diski paylaşır,
+# aralarında gerçek ağ yok.
+#
+#   docker compose -f docker-compose.cluster.yml up -d --build
+#   docker compose -f docker-compose.cluster.yml exec driver bash scripts/cluster_bench.sh
+#   docker compose -f docker-compose.cluster.yml down
+#
+# Master UI: http://localhost:8080   Driver (job) UI: http://localhost:4040
+# Repo (veri dahil) bütün konteynerlere WSL'deki yolun AYNISIYLA bağlanır (${PWD}). Böylece DATA_DIR=data herkeste
+# aynı yeri gösterir ve metastore'a kaydedilen tablo yolları hem WSL'de hem kümede geçerli olur.
+# Komutları repo klasöründeyken çalıştırın. Yerel çalıştırma ile küme aynı anda ÇALIŞMAMALI (Derby metastore tek kullanıcılı).
+
+x-spark: &spark
+  build:
+    context: docker/spark
+    args:
+      UID: ${HOST_UID:-1000}
+  image: wiki-editwar-spark:3.5.3
+  working_dir: ${PWD}
+  volumes:
+    - .:${PWD}
+    - ./docker/conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+
+services:
+  spark-master:
+    <<: *spark
+    hostname: spark-master
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master --port 7077 --webui-port 8080
+    ports: ["8080:8080"]
+
+  spark-worker-1: &worker
+    <<: *spark
+    hostname: spark-worker-1
+    depends_on: [spark-master]
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077 --cores 2 --memory 6g
+  spark-worker-2:
+    <<: *worker
+    hostname: spark-worker-2
+  spark-worker-3:
+    <<: *worker
+    hostname: spark-worker-3
+
+  driver:
+    <<: *spark
+    hostname: driver
+    depends_on: [spark-master]
+    command: sleep infinity
+    ports: ["4040:4040"]
+    environment:
+      SPARK_MASTER: spark://spark-master:7077
+      PYTHONPATH: /opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip:src
+      DATA_DIR: data
