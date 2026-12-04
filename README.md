@@ -1,3 +1,80 @@
+# defne/cluster: 3RR düzeltmesi, simüle küme ve GCP Dataproc'ta ilk çok düğümlü çalıştırma (Defne)
+
+Bu dal `doga/duzeltmeler`'den açıldı. Doğa'nın aşağıdaki README'si olduğu gibi duruyor; bu bölüm sadece bu dalda eklenenleri anlatıyor.
+
+### Önce: `doga/duzeltmeler` sonuçları başka bir makinede birebir tekrar üretildi
+
+Aynı 3 aylık dosyalar (2026-01/02/03), Windows WSL2 Ubuntu 24.04, WSL'e 48 GB RAM / 16 çekirdek. Sayıların hepsi aynı çıktı: 10.480.802 revizyon, 555.880 revert, 12.923 conflict page-day (10.713 sayfa), graf 201.518 düğüm / 278.596 kenar. ML (08b): lojistik regresyon AP `all` 0,0359 / `onset` 0,0138 (aynı), random forest `all` 0,0364 (Doğa'da 0,0381, güven aralığı içinde; RF rastgeleliği ve çekirdek sayısı farkı).
+
+### 1. 3RR düzeltmesi (`04_editwar.py`, `05_producer.py`, `06_stream_alerts.py`)
+
+`reverts` tablosunda her satır bir **geri alınan** revizyon. 3RR penceresi bu satırları saydığı için, tek tıkla 4 revizyonu birden geri alan biri (tipik vandalizm temizliği) "24 saatte 4 revert" sayılıyordu. Artık sayılan şey geri alma **işlemi** (`reverting_rev` başına tek):
+
+| | eski (satır) | düzeltilmiş (işlem) |
+|---|---|---|
+| 3RR ihlali, 3 ay (sayfa-gün-kullanıcı) | 18.433 | **1.772** |
+| conflict page-day | 12.923 | 12.923 (değişmedi) |
+
+`04_editwar.py` karşılaştırma için eski sayıyı da yazdırıyor. Streaming tarafında producer mesaja `reverting_rev` ekliyor, `06` pencerede `size(collect_set(reverting_rev))` sayıyor (streaming'de `countDistinct` yok). Küçük bir senaryoyla test edildi: tek işlemle 4 revizyon geri alan → ihlal yok; 4 ayrı işlem → 1 ihlal. **Kafka yük testi bu düzeltmeyle henüz tekrar koşulmadı.**
+
+### 2. Küçük düzeltme ve bir uyarı
+
+- `02_sanity.py`: `is_bot_expr()` kolon listesi olmadan çağrılıyordu; sentetik veride `event_user_is_bot_by_historical` olmadığı için `run_all_synthetic.sh` bu dalda bozuktu. Düzeltildi.
+- **Uyarı:** `run_all_synthetic.sh` sahte veriyi `data/raw/synthetic.tsv.bz2` olarak bırakıyor. `01_to_parquet.py` `data/raw/*.tsv.bz2`'nin hepsini okuduğu için, gerçek veriye geçmeden önce bu dosyayı da silin, yoksa sahte satırlar sessizce gerçek veriye karışır.
+
+### 3. Çok düğüm: `common.py` + Docker ile simüle küme
+
+`common.py`'ye `SPARK_MASTER`, `SPARK_CONF` ve `gs://`/`hdfs://` warehouse desteği eklendi (yerel kullanım değişmedi; ayrıntı en alttaki "Çok düğümlü çalıştırma" bölümünde). `docker-compose.cluster.yml` tek makinede 1 master + 3 worker (2'şer çekirdek) + driver kuruyor; `scripts/cluster_bench.sh` 1/2/3 executor ile ölçüyor.
+
+**İlk ölçüm (3 ay, tek tekrar, tek makinede simüle — düğümler aynı CPU/diski paylaşıyor, gerçek ağ yok):**
+
+| adım | 1 exec (2 çekirdek) | 2 exec (4) | 3 exec (6) | T1/T3 |
+|---|---|---|---|---|
+| TSV → Parquet | 178,8 sn | 105,9 sn | 84,2 sn | 2,12x |
+| bucketed tablo yazma | 34,0 sn | 21,5 sn | 18,6 sn | 1,83x |
+| revert self-join | 10,9 sn | 8,8 sn | 8,2 sn | 1,33x |
+| revert self-join (bucketed, 0 shuffle) | 7,1 sn | 6,4 sn | 6,9 sn | ~1,0x |
+
+- Ağır, CPU'ya dayalı iş (bz2 açma + ayrıştırma) iyi ölçekleniyor (3 kat kaynakla 2,1 kat).
+- Self-join 3 ayda çok kısa; sabit maliyetler (executor başlatma, görev dağıtma) baskın, executor eklemek az fark ediyor.
+- Bucketing kümede her executor sayısında normal join'den hızlı (%16–35); yerelde fark %18'di. Ama bucketed tabloyu yazmak 18–34 sn, tek seferlik join için toplamda kazanç yok (Doğa'nın bulgusuyla aynı).
+- Ham CSV: `reports/3month/benchmarks_defne.csv` (aynı makinedeki yerel süreler de içinde).
+
+**Bu makinede yerel süreler (3 ay):** to_parquet 56,1 sn (`local[*]`, 16 çekirdek), self-join 5,5 sn / bucketed 4,5 sn, Pandas 4,4 sn (tepe bellek 3,8 GB). Bu makinede Pandas 3 ayda Spark kadar hızlı ve belleği rahat yetiyor; "Spark neden gerekli" argümanı 3 aylık tek makine sonucundan çıkmıyor.
+
+### 4. Gerçek bulut kümesi: GCP Dataproc (ilk ölçüm)
+
+Aynı kod (bu dal, `e3a6dc4`), aynı 3 aylık dosyalar, bu sefer gerçek ayrı makinelerde: Dataproc 2.2 (Spark 3.5, YARN), `europe-west1`, 1 master + 3 worker, hepsi `n2-standard-2` (2 vCPU, 8 GB), 50 GB pd-standard disk. Veri Cloud Storage'da (`DATA_DIR=gs://...`). Executor sayısı `SPARK_CONF` ile 1/2/3 (her biri 2 çekirdek, 4 GB). Tek tekrar. Ham CSV: `reports/3month/benchmarks_dataproc.csv`.
+
+| adım | 1 exec | 2 exec | 3 exec | T1/T3 | (simüle küme T1/T3) |
+|---|---|---|---|---|---|
+| TSV → Parquet | 734,9 sn | 423,8 sn | 309,6 sn | **2,37x** | 2,12x |
+| bucketed tablo yazma | 145,1 sn | 82,1 sn | 75,1 sn | 1,93x | 1,83x |
+| revert self-join | 62,3 sn | 44,3 sn | 36,9 sn | **1,69x** | 1,33x |
+| revert self-join (bucketed, 0 shuffle) | 51,8 sn | 38,4 sn | 33,3 sn | 1,55x | ~1,0x |
+
+Sayılar her koşuda aynı (10.480.802 revizyon, 555.880 revert).
+
+- Gerçek kümede ölçekleme simüle kümeden daha iyi: Parquet 3 kat kaynakla 2,37 kat, self-join 1,69 kat (simülede 1,33). Düğümler artık CPU ve diski paylaşmıyor; ayrıca iş daha uzun sürdüğü için sabit maliyetlerin payı küçük.
+- Mutlak süreler simüle kümeden ve yerelden çok daha uzun (aynı 2 çekirdekle Parquet 735 sn'ye karşı 179 sn). Muhtemel nedenler: `n2-standard-2`'nin 2 vCPU'su tek fiziksel çekirdeğin iki thread'i; 50 GB pd-standard diskin okuma/yazma hızı çok düşük (Google da bu konuda uyarıyor); veri ağ üzerinden Cloud Storage'dan okunup yazılıyor. Bunları ayrı ayrı ölçmedik.
+- Bucketed join her executor sayısında daha hızlı (%10–17), ama simülede gördüğümüzden (%16–35) büyük değil. "Gerçek ağda bucketing'in kazancı artar" beklentisi 3 aylık veride doğrulanmadı; bu boyutta shuffle edilen veri küçük, süreyi disk ve Cloud Storage erişimi belirliyor olabilir.
+- Maliyet: küme ~50 dakika açık kaldı, deneme kredisinden düştü.
+
+**Dataproc'ta tekrar çalıştırmak için dikkat (bize çıkan sorunlar):**
+1. Yeni projelerde varsayılan hizmet hesabının yetkisi yok, küme kurulmuyor. `roles/dataproc.worker` (proje) ve bucket'ta `roles/storage.objectAdmin` verin.
+2. Dataproc 2.2 kümeleri varsayılan olarak sadece iç IP'li; makineler GitHub'a çıkamıyor. Kodu Cloud Shell'den bucket'a kopyalayıp master'da oradan alın (`gcloud storage cp -r`).
+3. YARN'da executor sayısı `spark.cores.max` ile değil `spark.executor.instances` ile ayarlanır: `SPARK_MASTER=yarn SPARK_CONF="spark.dynamicAllocation.enabled=false;spark.executor.instances=N;spark.executor.cores=2;spark.executor.memory=4g"`, betikler `spark-submit` ile.
+4. Kümeyi `--max-idle=1h` ile kurun ve iş bitince silin.
+
+### Sıradaki / konuşulacaklar
+
+1. Ölçümleri 3 tekrarla yenilemek (`REPS=3`), simülede ve Dataproc'ta; Dataproc'ta daha hızlı disk (pd-balanced / daha büyük disk) ile tekrar.
+2. Veriyi büyütmek (6–12 ay); self-join ancak o zaman anlamlı ölçeklenir.
+3. **Kavga tanımı:** şu anki tanım (aynı gün karşılıklı ≥1 revert, geçici hesap/IP dahil) vandalizm temizliğini de "edit war" sayıyor. Graftaki merkezi düğümlerin devriye hesaplarına benzemesi ve controversial listesiyle düşük eşleşme muhtemelen bundan. Ekipçe karar verilmeli (ör. kayıtsız hesapları dışlamak, her yönde ≥2 revert istemek).
+4. Kafka yük testini 3RR düzeltmesiyle tekrar koşmak.
+
+---
+
 # doga/duzeltmeler: Yusuf'un dalının üstüne yapılanlar
 
 > Projenin ilk README'si (genel kurulum ve kullanım anlatımı) için [README_ILK.md](README_ILK.md) dosyasına bakın.
@@ -175,3 +252,22 @@ PageRank'te en üstteki 10 kullanıcının hepsi çok yüksek out-degree'li (3 a
 ## `reports/3month/` içeriği
 
 `ml_eval.csv` (08b sonuçları), `stream_metrics.csv` ve `run_stream.log` (Kafka testi), `benchmarks.csv` ve `bench_*.png` (süre ölçümleri), `ml_eval_all.png` ve `ml_eval_onset.png` (ML grafikleri), `controversial_validation.csv`, ve ilgili `run*.log` dosyaları.
+
+## Çok düğümlü çalıştırma (simüle küme ve bulut)
+
+`src/common.py` artık üç ortam değişkeniyle kümeye bağlanabiliyor (yerel kullanım değişmedi):
+
+- `SPARK_MASTER=spark://spark-master:7077` → kümeye bağlan (`LOCAL`/`CORES` verilmişse onlar önceliklidir; hiçbiri yoksa Dataproc'taki gibi YARN varsayılanı kullanılır)
+- `SPARK_CONF="k=v;k=v"` → ek Spark ayarları (ör. executor sayısını sınırlamak için `spark.cores.max`)
+- `DATA_DIR=gs://...` / `hdfs://...` → bucketed tablonun warehouse'u da bu adrese yazılır (eskiden `os.path.abspath` bunu bozuk bir yerel yola çeviriyordu)
+
+**Simüle küme (tek makinede Docker, 1 master + 3 worker × 2 çekirdek).** Raporda "tek makinede simüle edilmiş" diye belirtin: düğümler aynı CPU'yu ve diski paylaşıyor, aralarında gerçek ağ yok. Docker Desktop açık ve WSL entegrasyonu Ubuntu için açık olmalı. Repo klasöründe:
+
+```
+export HOST_UID=$(id -u)
+docker compose -f docker-compose.cluster.yml up -d --build
+docker compose -f docker-compose.cluster.yml exec driver bash scripts/cluster_bench.sh
+docker compose -f docker-compose.cluster.yml down
+```
+
+`cluster_bench.sh` Parquet dönüşümünü ve revert self-join'ini (normal + bucketed) 1, 2 ve 3 executor ile çalıştırıp `results/benchmarks.csv`'ye `cluster-sim-<N>exec` etiketiyle yazar. Yerel çalıştırmayla aynı anda çalıştırmayın (Derby metastore tek kullanıcılı).

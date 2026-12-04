@@ -1,0 +1,3 @@
+[plan] source=plain-parquet | join=SortMergeJoin | shuffle_exchanges=2
+revert sayısı: 555880
+[bench] revert_selfjoin | spark-local | 3month | 5.5s src=plain-parquet,exchanges=2

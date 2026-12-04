@@ -1,0 +1,4 @@
+Warning: Ignoring non-Spark config property: javax.jdo.option.ConnectionURL
+[plan] source=bucketed | join=SortMergeJoin | shuffle_exchanges=0
+revert sayısı: 555880
+[bench] revert_selfjoin | spark-local-bucketed | 3month | 4.5s src=bucketed,exchanges=0
