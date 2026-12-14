@@ -21,11 +21,12 @@ aldıysa o sayfa-gün kavgalı. 04_editwar.py değiştirilmedi; karşılaştırm
 
 Kullanım:
   LOCAL=1 python src/04b_editwar_v2.py [--k 2] [--gap-hours 24] [--an3 reference/an3_reports.csv]
-                                      [--as-default]
+                                      [--blocks reference/block_log.csv] [--block-filter] [--as-default]
 Girdi : parquet/reverts_enriched (04a), varsa parquet/conflict_page_days (04, D0 karşılaştırması)
 Çıktı : parquet/editwar_episodes_v2   (page_id, ep, start, end, n_reverts, n_users, k_max, top_user)
         parquet/conflict_page_days_v2 (page_id, day, n_episodes, k_max)
-        results/editwar_v2_eval.csv   (D0 ve v2 için hacim + AN3 recall + AN3 örtüşmesi)
+        results/editwar_v2_eval.csv   (D0 ve v2 için hacim + AN3 recall/örtüşme + edit-warring engeli
+                                       recall/teyit; engelleme kaydı varsa)
   --as-default: 07_graph.py ve 08_ml.py'nin okuduğu parquet/conflict_page_days'i v2 ile değiştirir
                 (eskisi parquet/conflict_page_days_d0 olarak saklanır). Bu iki betikte değişiklik yok.
 """
@@ -53,10 +54,23 @@ def vandal_flag(df):
     return (tag_hit | com.rlike(VAND_RE)) & ~com.rlike(GOOD_RE)
 
 
-def build(spark, k=2, gap_hours=24):
+def build(spark, k=2, gap_hours=24, blocks=None):
     e = spark.read.parquet(C.path("parquet", "reverts_enriched"))
     e = e.filter(~F.col("reverter_is_bot") & ~F.col("reverted_is_bot"))
     e = e.withColumn("vand", vandal_flag(e))
+    if blocks is not None:
+        # (isteğe bağlı) geri alınan kişi 7 gün içinde vandalizm/spam/kullanıcı adı/filtre sebebiyle
+        # engellendiyse revert vandalizm temizliği sayılır. Sonradan gelen bilgiyi kullanır: etiket için
+        # uygun, gerçek zamanlı uyarı için değil.
+        vb = blocks.filter(F.col("reason_class").isin("vandal", "spam", "username", "filter")).select(
+            F.col("ukey").alias("b_u"), F.col("ts").alias("b_ts"))
+        hit = (e.select("reverting_rev", "reverted", "revert_ts")
+               .join(vb, (F.col("reverted") == F.col("b_u"))
+                     & (F.col("b_ts") >= F.col("revert_ts") - F.expr("INTERVAL 1 HOUR"))
+                     & (F.col("b_ts") <= F.col("revert_ts") + F.expr("INTERVAL 7 DAYS")))
+               .select("reverting_rev", "reverted").distinct().withColumn("vblk", F.lit(True)))
+        e = (e.join(hit, ["reverting_rev", "reverted"], "left")
+             .withColumn("vand", F.col("vand") | F.coalesce(F.col("vblk"), F.lit(False))).drop("vblk"))
     total = e.dropDuplicates(["reverting_rev"]).count()
     vand = e.filter("vand").dropDuplicates(["reverting_rev"]).count()
     print(f"bot dışı geri alma işlemi: {total} | vandalizm/spam/sock temizliği olarak atılan: {vand} "
@@ -90,7 +104,66 @@ def build(spark, k=2, gap_hours=24):
     days = (wars.withColumn("day", F.explode(F.sequence(F.to_date("start"), F.to_date("end"))))
             .groupBy("page_id", "day").agg(F.count("*").alias("n_episodes"), F.max("k_max").alias("k_max")))
     days.write.mode("overwrite").parquet(C.path("parquet", "conflict_page_days_v2"))
-    return wars, spark.read.parquet(C.path("parquet", "conflict_page_days_v2"))
+    part = (a.select("page_id", "ep", F.col("reverter").alias("u"))
+            .union(a.select("page_id", "ep", F.col("reverted").alias("u"))).distinct()
+            .join(wars.select("page_id", "ep", "start", "end"), ["page_id", "ep"]))
+    return wars, spark.read.parquet(C.path("parquet", "conflict_page_days_v2")), part
+
+
+def find_ref(explicit, name):
+    for p in (explicit, os.path.join("reference", name), C.path("reference", name)):
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+def load_blocks(spark, path):
+    """reference/block_log.csv (12b) -> ukey ile eşlenmiş engellemeler. Kullanıcı adı -> ukey eşlemesi
+    revisions tablosundaki event_user_text(_historical) ile yapılır (geçici hesaplar dahil)."""
+    b = (spark.read.option("header", True).option("multiLine", True).option("escape", '"').csv(path)
+         .withColumn("ts", F.to_timestamp("ts"))
+         .withColumn("target", F.regexp_replace("target", " ", "_")))
+    rev = spark.read.parquet(C.path("parquet", "revisions"))
+    rev = C.add_ukey(rev, rev.columns)
+    names = [c for c in ("event_user_text_historical", "event_user_text") if c in rev.columns]
+    nm = (rev.select("ukey", F.explode(F.array(*[F.col(c) for c in names])).alias("name"))
+          .filter(F.col("name").isNotNull())
+          .withColumn("name", F.regexp_replace("name", " ", "_")).distinct())
+    nm = nm.groupBy("name").agg(F.first("ukey").alias("ukey"))
+    b = b.join(nm, b.target == nm.name, "left").withColumn("ukey", F.coalesce("ukey", "target")).drop("name")
+    return b
+
+
+def block_eval(spark, blocks, part, label):
+    """'edit warring' engellemeleriyle doğrulama.
+    recall : engellenen kişinin engelden önceki 3 gün içinde geri alma yaptığı (kısmi engelse sadece
+             engellendiği) sayfada, o kişinin katıldığı ve pencereyle örtüşen bir kavga epizotu var mı?
+    teyit  : katılımcılarından biri [başlangıç-1 gün, bitiş+3 gün] içinde edit-warring engeli yiyen
+             epizotların payı."""
+    ewb = blocks.filter(F.col("reason_class") == "editwar").withColumn("bid", F.monotonically_increasing_id())
+    e = spark.read.parquet(C.path("parquet", "reverts_enriched")).filter(~F.col("reverter_is_bot"))
+    acts = e.select("page_id", "page_title", F.col("reverter").alias("u"), "revert_ts")
+    cases = (ewb.join(acts, (acts.u == ewb.ukey)
+                      & (acts.revert_ts >= ewb.ts - F.expr("INTERVAL 3 DAYS"))
+                      & (acts.revert_ts <= ewb.ts + F.expr("INTERVAL 1 HOUR")))
+             .filter(F.col("partial_pages").isNull() | (F.col("partial_pages") == "")
+                     | F.array_contains(F.split("partial_pages", r"\|"), F.col("page_title")))
+             .select("bid", "page_id", F.col("ukey").alias("cu"), F.col("ts").alias("bts")).distinct())
+    n_cases = cases.select("bid").distinct().count()
+    hit = (cases.join(part, (part.page_id == cases.page_id) & (part.u == cases.cu)
+                      & (part.start <= cases.bts + F.expr("INTERVAL 1 HOUR"))
+                      & (part.end >= cases.bts - F.expr("INTERVAL 3 DAYS")))
+           .select("bid").distinct().count())
+    conf = (part.join(ewb.select(F.col("ukey").alias("bu"), F.col("ts").alias("bt")),
+                      (F.col("u") == F.col("bu")) & (F.col("bt") >= F.col("start") - F.expr("INTERVAL 1 DAY"))
+                      & (F.col("bt") <= F.col("end") + F.expr("INTERVAL 3 DAYS")))
+            .select("page_id", "ep").distinct().count())
+    n_ep = part.select("page_id", "ep").distinct().count()
+    rec = hit / max(n_cases, 1)
+    print(f"  [{label}] edit-warring engeli recall: {rec:.3f} ({hit}/{n_cases} ulaşılabilir vaka) | "
+          f"engelle teyit edilen epizot: %{100.0 * conf / max(n_ep, 1):.2f}")
+    return {"ewblock_cases": n_cases, "ewblock_recall": round(rec, 4),
+            "ewblock_confirmed_pct": round(100.0 * conf / max(n_ep, 1), 3)}
 
 
 def find_an3(explicit):
@@ -139,12 +212,17 @@ def main():
     ap.add_argument("--k", type=int, default=2)
     ap.add_argument("--gap-hours", type=float, default=24)
     ap.add_argument("--an3", default=None)
+    ap.add_argument("--blocks", default=None, help="reference/block_log.csv (12b); varsa doğrulamada kullanılır")
+    ap.add_argument("--block-filter", action="store_true",
+                    help="geri alınanı 7 gün içinde vandalizm/spam engeli yiyen revert'leri de at (isteğe bağlı)")
     ap.add_argument("--as-default", action="store_true")
     a = ap.parse_args()
 
     spark = C.get_spark("04b_editwar_v2")
+    bpath = find_ref(a.blocks, "block_log.csv")
+    blocks = load_blocks(spark, bpath).cache() if bpath else None
     with C.Timer() as t:
-        wars, days = build(spark, a.k, a.gap_hours)
+        wars, days, part = build(spark, a.k, a.gap_hours, blocks if a.block_filter else None)
     n_ep, n_days, n_pages = wars.count(), days.count(), days.select("page_id").distinct().count()
     print(f"edit war epizotu (v2, k>={a.k}, {a.gap_hours:g}s zincir): {n_ep} | kavgalı sayfa-gün: {n_days} | sayfa: {n_pages}")
     C.log_bench("editwar_v2", os.environ.get("MODE_LABEL", "spark-local"), os.environ.get("SIZE_LABEL", "1month"), t.seconds)
@@ -155,7 +233,8 @@ def main():
                                        F.count("*").alias("episodes")), "page_id")
      .orderBy(F.desc("war_days"), F.desc("episodes")).show(15, truncate=False))
 
-    rows = [{"tanim": f"v2 (k>={a.k}, {a.gap_hours:g}s zincir, vandalizm hariç)", "epizot": n_ep,
+    tag = " + vandalizm engeli filtresi" if (a.block_filter and blocks is not None) else ""
+    rows = [{"tanim": f"v2 (k>={a.k}, {a.gap_hours:g}s zincir, vandalizm hariç{tag})", "epizot": n_ep,
              "sayfa_gun": n_days, "sayfa": n_pages}]
     d0_path = C.path("parquet", "conflict_page_days")
     d0 = None
@@ -182,6 +261,11 @@ def main():
         rows[-1].update(an3_eval(spark, an3, wars, "v2"))
     else:
         print("AN3 dosyası yok (reference/an3_reports.csv); 12_an3_groundtruth.py ile üretin.")
+    if blocks is not None:
+        print("Edit-warring engelleri ile doğrulama:", bpath)
+        rows[-1].update(block_eval(spark, blocks, part, "v2"))
+    else:
+        print("Engelleme kaydı yok (reference/block_log.csv); 12b_block_log.py ile üretin.")
 
     os.makedirs(C.RESULTS_DIR, exist_ok=True)
     out = os.path.join(C.RESULTS_DIR, "editwar_v2_eval.csv")

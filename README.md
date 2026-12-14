@@ -35,48 +35,72 @@ Tek makine (WSL, 16 çekirdek, 48 GB) ölçümleri:
 3. **Takvim günü sınırı keyfi.** 23:50–00:10 arasındaki bir kavga iki güne bölünüyor.
 4. **Sadece iki kişilik kavgalar görülüyor.** Bir kişinin birden çok editöre karşı geri alıp durduğu durumlar (WP:AN3'teki şikâyetlerin çoğu böyle) çift bazında zayıf görünüyor.
 
-### Doğrulama verisi: WP:AN3 (`src/12_an3_groundtruth.py`)
+### Doğrulama verisi: iki bağımsız "cevap anahtarı"
 
-Wikipedia'da edit war yapan biri "Administrators' noticeboard/Edit warring" panosuna şikâyet ediliyor ve yöneticiler karar veriyor (Blocked, Page protected, No violation …). Betik bu panonun arşivlerini (`3RRArchive501`–`514` ve canlı sayfa) Wikipedia API'sinden indiriyor. Her şikâyetten sayfa adını, şikâyet edilen kullanıcıyı, sonucu, zamanları ve **şikâyette listelenen revert'lerin revizyon numaralarını** çıkarıyor.
+Tanımları tahminle değil, insanların "burada edit war vardı" diye karara bağladığı vakalarla ölçtük. İki kaynak kullanıldı.
 
-1 yıllık pencerede 845 şikâyet var. 826'sı makale, 814'ü bizim veride bir sayfayla eşleşiyor (770 farklı sayfa). Sonuçların dağılımı: 562 blocked, 141 protected, 39 no violation, diğerleri warned/stale/…
+**1. WP:AN3 şikâyetleri (`src/12_an3_groundtruth.py`).** Wikipedia'da edit war yapan biri "Administrators' noticeboard/Edit warring" panosuna şikâyet ediliyor ve bir yönetici karar veriyor (Blocked, Page protected, No violation …). Betik arşivleri (`3RRArchive501`–`514` ve canlı sayfa) API'den indiriyor. Her şikâyetten sayfa adı, şikâyet edilen kullanıcı, sonuç, zamanlar ve **şikâyette listelenen revert'lerin revizyon numaraları** çıkarılıyor. 1 yıllık pencerede 845 şikâyet var. 814'ü bizim veride bir makaleyle eşleşiyor (770 farklı sayfa). Sonuç dağılımı: 562 blocked, 141 protected, 39 no violation, gerisi warned/stale/….
 
-**Ölçümün tavanı:** Şikâyetlerde listelenen revert'lerin sadece %55'i veride "identity revert" (sayfayı birebir eski haline döndüren düzenleme) olarak görünüyor; gerisi kısmi geri almalar. En az bir revert'i görünen şikâyetlerin oranı %82,2. Yani revert'leri identity revert'ten çıkaran hiçbir tanım AN3'ün %82'sinden fazlasını yakalayamaz.
+**2. Engelleme kaydı (`src/12b_block_log.py`).** MediaWiki History dump'ında engelleme olayları var ama sebep alanı boş. Bu yüzden 25.11.2025–10.12.2026 arasındaki **155.329 engellemenin tamamı** sebepleriyle birlikte API'den (`list=logevents`) alındı ve sebebe göre sınıflandı:
+
+| sock | vandal | disrupt | spam | other | username | **editwar** | filter |
+|---|---|---|---|---|---|---|---|
+| 73.865 | 26.970 | 19.611 | 18.959 | 8.757 | 3.559 | **1.919** | 1.689 |
+
+"Edit warring / 3RR" sebepli 1.919 engellemenin 551'i kısmi, yani kişi sadece kavga ettiği sayfadan engellenmiş ve kayıtta o sayfanın adı yazıyor. Bu ikinci cevap anahtarı AN3'e hiç gelmeyen kavgaları da kapsıyor. **Ulaşılabilir vaka**, engellenen kişinin engelden önceki 3 gün içinde veride en az bir identity revert'i olan engelleme demek. Kısmi engelde sadece o sayfa sayılıyor.
+
+**Ölçümün tavanı:** AN3'te listelenen revert'lerin sadece %55'i veride "identity revert" (sayfayı birebir eski haline döndüren düzenleme) olarak görünüyor; gerisi kısmi geri almalar. En az bir revert'i görünen şikâyetlerin oranı %82,2. Edit-warring engellerinin de ancak 847'si (pandas eşlemesi) veya 973'ü (Spark eşlemesi, aşağıya bakın) ulaşılabilir. Revert'leri identity revert'ten çıkaran hiçbir tanım bu tavanı geçemez.
 
 Ölçülen üç şey:
 - **AN3 recall:** şikâyet edilen sayfada, listelenen revert'lerin zamanı ±1 gün içinde (revert bulunamazsa şikâyet zamanı −3/+1 gün) bir kavga bulunuyor mu?
-- **AN3 ile örtüşme (%):** bulunan kavgaların ne kadarı bir AN3 şikâyetine denk geliyor? Kavgaların çoğu hiç şikâyet edilmediği için bu kesinliğin (precision) **alt sınırı**. Mutlak değeri değil, tanımlar arasındaki farkı anlamlı.
-- **Elle kontrol:** rastgele örneklerde iki tarafın düzenleme özetleri tek tek okundu.
+- **Engel recall:** edit-warring sebebiyle engellenen kişi, engelden önceki 3 günde geri alma yaptığı (kısmi engelde engellendiği) sayfada, kendisinin de katıldığı bir kavga epizotunda görünüyor mu?
+- **Teyit edilen (%):** bulunan kavgaların ne kadarı bir AN3 şikâyetiyle örtüşüyor ya da bir katılımcısı epizot sırasında veya 3 gün sonrasına kadar edit-warring engeli yemiş? Kavgaların çoğu hiç şikâyet edilmediği ve engellenmediği için bu sayı kesinliğin (precision) **alt sınırı**. Mutlak değeri değil, tanımlar arasındaki fark anlamlı.
 
-### Denenen tanımlar (1 yıl, `src/04a_enrich_reverts.py` çıktısı üzerinde)
+### Denenen tanımlar (1 yıl)
 
-"Vandalizm hariç" sütunu, açıkça vandalizm temizliği olan revert'lerin önceden atılıp atılmadığını gösteriyor (tanım aşağıda). "Zincir": bir sayfada aralarında X saatten uzun boşluk olmayan revert'ler tek epizot. "k": epizotta en az bir kullanıcının **hem en az k kez geri alması hem en az k kez geri alınması**.
+Deneme tezgâhı `04a`'nın dışa aktardığı zenginleştirilmiş revert tablosu üzerinde pandas ile kuruldu. Seçilen tanım sonra Spark'a (`04b`) aktarıldı ve aynı sayıları verdi.
 
-| Tanım | Vandalizm hariç | Kavgalı sayfa-gün | AN3 recall | AN3 ile örtüşme |
-|---|---|---|---|---|
-| **D0** (aynı gün, iki kişi karşılıklı ≥1) | hayır | 48.974 | 0,768 | %1,66 |
-| Çift bazında, 24 sa zincir, karşılıklı ≥1 | hayır | 64.540 | 0,778 | %2,05 |
-| Sayfa bazında, karşılıklı ≥1 | evet | 61.945 | 0,759 | %1,50 |
-| Sayfa bazında, k≥1 ve ≥3 revert | evet | 53.435 | 0,751 | %1,86 |
-| Çift bazında, her yönde ≥2 | evet | 5.870 | 0,391 | %8,06 |
-| Sayfa bazında, k≥2 | hayır | 19.846 | 0,636 | %4,39 |
-| **v2: sayfa bazında, k≥2, 24 sa zincir** | **evet** | **16.280** | **0,606** | **%5,15** |
-| v2 + 3RR (bir kişi ≥4 revert ve en az 1 kez geri alınmış) | evet | 18.288 | 0,625 | %4,85 |
-| Sayfa bazında, k≥3 | evet | 5.561 | 0,405 | %10,69 |
-| v2, 12 sa zincir | evet | 10.126 | 0,555 | %5,78 |
-| v2, 48 sa zincir | evet | 25.811 | 0,633 | %4,80 |
+Tanımların ortak parçaları:
+- **Zincir (epizot):** bir sayfada aralarında 24 saatten uzun boşluk olmayan revert'ler.
+- **k:** epizotta en az bir kullanıcının hem en az k kez geri alması hem en az k kez geri alınması. Kime karşı olduğu fark etmez.
+- **Özet filtresi:** özette ya da araçta açıkça vandalizm/spam/sock temizliği olan revert'ler atılıyor (tanım aşağıda).
+- **Vandal-engel filtresi:** geri alınan kişi 7 gün içinde vandalism/spam/username/filter sebebiyle engellendiyse revert atılıyor.
 
-Okuma:
-- Kavganın **yoğunluğu** en güçlü ayırt edici özellik. Toplam 2 revert'lik epizotların %1,3'ü bir AN3 şikâyetine denk geliyor, 4 revert'liklerin %4,7'si, 10+ revert'liklerin %11'i.
-- Çift bazında "her yönde ≥2" şartı recall'u yarıya düşürüyor (0,39). Aynı yoğunluğu **sayfa bazında** aramak (bir kişi kime karşı olursa olsun ≥2 tur) çok daha az kavga kaçırıyor (0,61).
-- Vandalizm filtresi recall'dan 3 puan götürüyor, epizotların %19'unu atıyor ve örtüşmeyi %4,39'dan %5,15'e çıkarıyor.
-- k≥3 çok sıkı (recall 0,41). Karşılıklı 1-1 kabul etmek ise çok gevşek (örtüşme %1,5–2).
-- 24 saatlik zincir iki komşusunun arasında kalıyor ve 3RR'ın 24 saatiyle tutarlı.
+| Tanım | Kavga (birim) | Kavgalı sayfa-gün | AN3 recall | Engel recall | Teyit edilen |
+|---|---|---|---|---|---|
+| **D0** (aynı takvim günü, iki kişi karşılıklı ≥1) | 48.974 sayfa-gün | 48.974 | 0,768 | 0,909 | %3,6 |
+| Sayfa, karşılıklı ≥1, filtresiz | 52.029 | 72.287 | 0,778 | 0,950 | %3,1 |
+| Sayfa, karşılıklı ≥1, özet + vandal-engel filtresi | 42.144 | 59.321 | 0,748 | 0,901 | %3,6 |
+| Sayfa, k≥1 ve ≥3 revert, özet + vandal-engel filtresi | 32.395 | 50.697 | 0,738 | 0,893 | %4,5 |
+| k≥2, filtresiz | 11.906 | 19.846 | 0,636 | 0,779 | %9,1 |
+| **v2: k≥2, özet filtresi** | **9.607** | **16.280** | **0,606** | **0,732** | **%10,4** |
+| k≥2, özet + vandal-engel filtresi | 8.856 | 15.307 | 0,595 | 0,725 | %11,0 |
+| k≥2, özet + vandal-engel + sock-engel filtresi | 7.643 | 13.447 | 0,553 | 0,674 | %11,6 |
+| k≥2 veya 3RR (bir kişi ≥4 revert ve en az 1 kez geri alınmış), özet + vandal-engel | 9.702 | 17.220 | 0,614 | 0,747 | %10,4 |
+| k≥3, özet + vandal-engel filtresi | 2.698 | 5.163 | 0,394 | 0,512 | %21,9 |
+| Çift bazında (aynı iki kişi), her yönde ≥2, daha geniş devriye filtresi (rollback/Twinkle dahil) | 4.194 | 5.870 | 0,391 | – | – |
+| Özet + hesap filtresi (deneyimli → yeni/geçici revert'leri at), k≥2 | 3.961 | 6.905 | 0,382 | – | – |
+| v2, 12 sa zincir | 8.005 | 10.126 | 0,555 | – | – |
+| v2, 48 sa zincir | 10.658 | 25.811 | 0,633 | – | – |
 
-**Elle kontrol:**
-- **v2:** 12 rastgele epizotun 8'i açık içerik kavgası. Bazı özetler bunu kendisi söylüyor ("Please stop the war", "can u stop editing it back to ur own liking", kaynak/kaynaksız tartışmaları). 2'si troll adlı hesapların yaptığı vandalizm (özetlerde vandalizm kelimesi geçmediği için filtreye takılmamış), 2'si belirsiz (özetler gizlenmiş ya da boş).
-- **D0:** 15 rastgele 1-1 örneğin çoğu tek seferlik bir anlaşmazlık (biri geri alıyor, öteki bir kez geri koyuyor, bitiyor). Birkaçı yeni hesapların vandalizmini geri koyması.
-- **3 revert'li epizotlar:** aynı YouTube linkini onlarca sayfaya ekleyen spam hesapları gibi devriye örnekleri sık görüldü. Bunlar vandalizm filtresine özet sayesinde takılıyor.
+AN3 recall'unun paydası, veride sayfası eşleşen 814 şikâyet. "Teyit edilen" sütunu D0 için sayfa-gün başına, diğerleri için epizot başına.
+
+**Okuma:**
+- **Kavganın yoğunluğu en güçlü ayırt edici özellik.** Toplam 2 revert'lik karşılıklı alışverişlerin %1,3'ü bir AN3 şikâyetine denk geliyor, 4 revert'liklerin %4,7'si, 10+ revert'liklerin %11'i.
+- **1-1'i kabul eden her tanım çok gevşek.** Hepsini yakalıyor (engel recall %90–95) ama teyit oranı %3–4,5'te kalıyor. Elle bakınca bunların çoğu tek seferlik bir anlaşmazlık: biri geri alıyor, öteki bir kez geri koyuyor, bitiyor.
+- **k≥3 çok sıkı.** Teyit oranı iki katına çıkıyor ama gerçek kavgaların yarısı kaçıyor (engel recall 0,51).
+- **Yoğunluğu çift yerine sayfa düzeyinde aramak kritik.** "Aynı iki kişi her yönde ≥2" recall'u 0,39'a düşürüyor. Bir kişinin birden çok kişiye karşı savaşması (AN3'teki tipik durum) ancak sayfa düzeyinde yakalanıyor (0,61).
+- **Hesap türüne göre filtre işe yaramıyor.** "Deneyimli editör yeni/geçici hesabı geri aldıysa vandalizmdir" kuralı bütün revert'lerin %62'sini atıyor ve AN3 recall'unu 0,38'e düşürüyor. Sebebi: AN3'te şikâyet edilenlerin %32'si geçici hesap. "Deneyimli ile yeni hesap" kavgası çoğu zaman gerçek bir edit war. Yeni hesabın iyi niyetli mi vandal mı olduğunu hesap türü değil, düzenlemenin kendisi ayırıyor. Hesap bilgisi tahmin modelinde **özellik** olarak kullanılacak, etiketi belirleyen bir filtre olarak değil.
+- **Vandal-engel filtresi küçük bir iyileşme sağlıyor.** Epizotların %8'ini atıyor, teyit oranını 10,4'ten 11,0'a çıkarıyor, recall'dan ~1 puan götürüyor. Atılan örneklerin çoğu gerçekten spam/vandalizm (aynı YouTube linkini ekleyen hesaplar, "anchor text" spamı), ama bazıları sonradan engellenmiş birinin gerçek kavgası. Ayrıca **sonradan gelen bilgiyi** kullanıyor (engel revert'ten sonra geliyor). Bu yüzden varsayılan değil, `--block-filter` ile açılabilen bir seçenek.
+- **Sock-engel filtresi önerilmiyor.** Kukla hesaplar sık sık gerçek edit war yapıyor (engel kaçırarak kavgaya devam etmek). Bu filtre engel recall'undan 5 puan götürüyor.
+- **24 saatlik zincir iki komşusunun arasında kalıyor** ve 3RR'ın 24 saatiyle tutarlı.
+
+**Elle kontrol** (iki tarafın düzenleme özetleri tek tek okundu):
+- **v2, 26 rastgele epizot (12 + 14):** 20'si açık içerik kavgası. Bazı özetler bunu kendisi söylüyor ("Please stop the war", "can u stop editing it back to ur own liking", "page requires protection", kaynak tartışmaları). 3'ü özetsiz vandalizm ya da troll hesapları (filtreye takılmamış), 3'ü belirsiz (özetler gizlenmiş ya da boş). Kabaca **%75–85 kesinlik**.
+- **D0'ın 1-1 örnekleri (15):** çoğu tek seferlik bir anlaşmazlık. Birkaçı yeni hesapların vandalizmini geri koyması.
+- **k=1 ve ≥3 revert olup v2'nin dışında kalanlar (10):** çoğu "A geri alır, B geri koyar, A tekrar geri alır" ve orada biter. Bir kısmı spam. 2–3'ü başlayan ama tırmanmayan gerçek anlaşmazlık.
+
+**Neden v2?** Teyit oranı, D0'a göre **~3 kat** (%3,6 → %10,4). Engel recall'u 0,91'den 0,73'e iniyor. Bu, ulaşılabilir edit-warring engellerinin dörtte üçünü yakalamak demek. Daha gevşek tanımlar teyit oranını yarıdan fazla düşürüyor, daha sıkı tanımlar gerçek kavgaların yarısını kaçırıyor. Tek bir sayıyla göstermek için kaba bir hesap: elle kontrolde v2'nin kesinliği ~%80, teyit oranı %10,4. Bu ~7,7 katlık oran tanımlar arasında aşağı yukarı sabitse D0'ın kesinliği ~%28, k≥1/≥3'ünki ~%35, k≥3'ünki ~%100 çıkar. Engel recall'uyla birlikte tahmini F1 yaklaşık şöyle: D0 0,42, k≥1/≥3 0,50, **v2 0,76**, k≥3 0,68. Bu varsayım kaba (D0'ın birimi sayfa-gün, ötekilerin epizot), ama sıralama elle kontrolle tutarlı.
 
 ### Tanım v2 (`src/04b_editwar_v2.py`)
 
@@ -87,18 +111,20 @@ Okuma:
 4. Epizotta **en az bir kullanıcı hem en az 2 kez geri aldıysa hem de en az 2 kez geri alındıysa** epizot bir edit war'dır. Yani en az iki tur karşılıklı üstüne yazma var. Karşı tarafın tek kişi olması gerekmez.
 5. Kavgalı sayfa-günler: epizotun başladığı günden bittiği güne kadar her gün.
 
-**1 yıllık sonuç:** 9.607 edit war epizotu, 16.280 kavgalı sayfa-gün, 8.310 sayfa. D0'da bu sayılar 48.974 sayfa-gün ve 37.513 sayfaydı. Epizotların medyan süresi 12 saat, %90'ı 1,7 günden kısa. Spark sürümü pandas'taki deneme tezgâhıyla birebir aynı sayıları veriyor.
+**1 yıllık sonuç:** 9.607 edit war epizotu, 16.280 kavgalı sayfa-gün, 8.310 sayfa. D0'da bu sayılar 48.974 sayfa-gün ve 37.513 sayfaydı. Epizotların medyan süresi 12 saat, %90'ı 1,7 günden kısa. Spark sürümü pandas'taki deneme tezgâhıyla birebir aynı sayıları veriyor. Bot dışı geri alma işlemlerinin %20,8'i vandalizm/spam/sock temizliği olarak atılıyor.
 
-**Bedeli:** AN3 recall 0,77'den 0,61'e düştü. Ulaşılabilir tavan 0,82 olduğu için bu, tavanın %74'ü. Karşılığında bulunan kavgaların AN3'e denk gelme oranı 3,1 kat arttı. Şikâyette listelenen ve veride identity revert olarak görünen revert'lerin %80'i bir v2 epizotunun içinde kalıyor.
-
-`04b` kendi AN3 değerlendirmesini de yazıyor (`results/editwar_v2_eval.csv`). Paydası sadece en az bir revert'i olan sayfalara ait şikâyetler olduğu için (793 şikâyet) recall orada biraz daha yüksek çıkıyor: D0 0,801, v2 0,631. Örtüşme D0'da %1,68, v2'de %5,23.
+`04b` kendi değerlendirmesini de yazıyor (`results/editwar_v2_eval.csv`):
+- AN3'te paydası sadece en az bir revert'i olan sayfalara ait şikâyetler (793), bu yüzden recall biraz yüksek çıkıyor: D0 0,801, v2 0,631. Örtüşme D0'da %1,68, v2'de %5,23.
+- Engel doğrulamasında kullanıcı adı → kullanıcı eşlemesi `revisions` tablosundaki kullanıcı adlarıyla yapılıyor. Bu, deneme tezgâhındaki eşlemeden (düzenleme özetlerinden çıkarılmıştı) daha eksiksiz. Bu yüzden ulaşılabilir vaka 847 yerine ~973, recall 0,72 civarı.
+- `--block-filter` açıkken: 8.851 epizot, AN3 recall 0,619, engel recall 0,715.
 
 ### Bilinen sınırlar
 
 - Kısmi geri almalar (identity olmayan revert'ler) hiç görünmüyor. Bu D0 için de geçerli ve AN3'ün %18'ini baştan kaçırmamıza neden oluyor.
 - Vandalizm filtresi özete ve araca bakıyor. Özet yazmadan vandalizm yapan hesaplar (troll kullanıcı adları gibi) kalabiliyor.
 - Sayfa sıralaması (kavga günü sayısı) hâlâ çok düzenlenen sayfaları öne çıkarıyor (*Deaths in 2026*, *2026*, *WrestleMania 42* …). List_of_controversial_issues ile eşleşme her tanımda ~%0–6. Bu liste uzun vadeli konulardan oluşuyor ve bu sayfaların çoğu koruma altında, 1 yıllık pencerede kavga az oluyor. AN3 sayfalarıyla eşleşme ilk 100'de %13–22.
-- AN3 sadece şikâyet edilen kavgaları kapsıyor. Örtüşme oranı kesinliğin alt sınırı.
+- AN3 ve engelleme kaydı sadece şikâyet edilen ya da engelle sonuçlanan kavgaları kapsıyor. Teyit oranı kesinliğin alt sınırı; asıl kesinlik tahmini elle kontrolden geliyor (26 örnek, küçük bir örneklem).
+- Engelleme kaydı ve AN3 tarihleri farklı snapshot'larda (5 yıl gibi) yeniden indirilmeli; betikler `--from/--to` alıyor.
 
 ### Çalıştırma (her seviye için, `run_level.sh`'tan sonra)
 
@@ -106,8 +132,9 @@ Okuma:
 export PYTHONPATH=src DATA_DIR=runs/1y RESULTS_DIR=runs/1y/results SIZE_LABEL=1y LOCAL=1 DRIVER_MEM=24g
 python src/01b_revert_meta.py            # revert'e karışan revizyonların etiket/özet/grup bilgisi (~3 dk, 1 yıl)
 python src/04a_enrich_reverts.py         # zenginleştirilmiş revert tablosu + page_stats (~1 dk)
-python src/12_an3_groundtruth.py --from 2025-11-25 --to 2026-12-05 --out reference/an3_reports.csv   # bir kez
-python src/04b_editwar_v2.py --an3 reference/an3_reports.csv [--as-default]
+python src/12_an3_groundtruth.py --from 2025-11-25 --to 2026-12-05 --out reference/an3_reports.csv   # bir kez (~2 dk)
+python src/12b_block_log.py --from 2025-11-25 --to 2026-12-10 --out reference/block_log.csv           # bir kez (~20 dk)
+python src/04b_editwar_v2.py --an3 reference/an3_reports.csv --blocks reference/block_log.csv [--block-filter] [--as-default]
 ```
 
 `--as-default`, 07_graph.py ve 08_ml.py'nin okuduğu `parquet/conflict_page_days`'i v2 ile değiştirir (eskisi `conflict_page_days_d0` olarak kalır). O iki betikte hiçbir değişiklik gerekmiyor. `04_editwar.py` tekrar çalıştırılırsa D0'ı geri yazar.
