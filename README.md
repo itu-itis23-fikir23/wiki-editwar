@@ -29,7 +29,8 @@ Gerisi yeni dosyalar: `01b`, `04a`, `04b`, `05b`, `06b`, `07b`, `12`, `12b`, `13
 **Baştan üretmek için** (WSL/Linux; ~1 saat, 16 çekirdekte):
 
 ```bash
-# 1) 12 aylık veriyi indir (~6,8 GB)
+# 1) 12 aylık veriyi indir (~6,8 GB). dumps.wikimedia.org yavaşsa aynı dosyalar:
+#    https://ftp.acc.umu.se/mirror/wikimedia.org/other/mediawiki_history/2026-11/enwiki/
 mkdir -p runs/snap2026-11/raw_all && cd runs/snap2026-11/raw_all
 for M in 2025-12 $(seq -f "2026-%02g" 1 11); do
   wget -c https://dumps.wikimedia.org/other/mediawiki_history/2026-11/enwiki/2026-11.enwiki.$M.tsv.bz2; done
@@ -60,9 +61,85 @@ docker compose up -d && bash scripts/stream_v2_demo.sh 10000 && docker compose s
   - Parquet sorgusu TSV.bz2'den ~600× hızlı.
   - Kafka gecikmesi 100–10.000 olay/sn'de 0,6–2,4 sn (p50).
 
-**Sırada:**
-- Pandas'ın belleğinin bittiği noktayı göstermek (4–5 yıllık stres testi ya da bellek eğrisinden tahmin),
-- final raporu.
+**Sırada:** aşağıdaki "Devir notu".
+
+---
+
+## Devir notu: neler bitti, ne kaldı (16 Aralık)
+
+Kodun ve sonuçların hepsi bu dalda. Veri GitHub'da değil, ama ikisi de hazır:
+- 1 yıllık ham veri ve Parquet GCP bucket'ında: `gs://wiki-editwar-100574367688/`
+- Bulut sonuçları ve logları: `results/`
+
+| İş | Durum | Nerede |
+|---|---|---|
+| Veri: 2026-11 snapshot, 3 ay → 1 yıl | Bitti | "Kavga tanımı v2" → Veri |
+| Kavga tanımı v2 + AN3/engel doğrulaması (D0 ile karşılaştırmalı) | Bitti | "Kavga tanımı v2" |
+| Soru 1: yarın kavga olacak mı (onset 14/7 gün, all) | Bitti | "Tahmin sonuçları" |
+| Soru 2: ilk karşılıklı revert kavgaya dönüşecek mi | Bitti | "Tahmin sonuçları" |
+| Graf v2 | Bitti | "Kavga grafı v2" |
+| Kafka akışı v2 + 100/1.000/10.000 olay/sn gecikme | Bitti | "Gerçek zamanlı akış v2", "Ölçeklenebilirlik" |
+| GCP Dataproc: 1 yılın tamamı, executor 1/2/4, bucketing, GCS–HDFS | Bitti | "Ölçeklenebilirlik" |
+| Tek makine `local[1..16]`, TSV–Parquet, Pandas–Spark (3 ay, 1 yıl) | Bitti | "Ölçeklenebilirlik" |
+| Rapor grafikleri | Bitti | `reports/1year/fig_*.png` (`make_figures.py`) |
+| **5 yıllık stres testi** (Pandas'ın belleğinin bittiği nokta) | **Kaldı**, karar verilecek | aşağıda |
+| `defne/cluster` → `doga/duzeltmeler` birleştirme (PR) | **Kaldı** | |
+| Final raporu (4 sayfa LaTeX) ve sunum | **Kaldı** | |
+
+### 5 yıllık stres testi nasıl yapılır
+
+**Amaç:** sadece ölçekleme, model yeniden eğitilmiyor. Proposal'daki "Pandas'ın belleği bitene kadar" sözünü göstermek: aynı revert join'i Pandas'ta bellek yetmediği için çöküyor, Spark'ta (tek makine ve küme) bitiyor.
+
+**Neden gerekli olabilir:** 1 yılda iyi bir tek makine kümeden hızlı (yerel SSD, ağ yok). Pandas 3 ayda 3,8 GB, 1 yılda 13,7 GB kullandı; doğrusal giderse 48 GB'lık makinede ~3,5–4 yılda çöker.
+
+**Karar:**
+- Ya bunu yaparız,
+- ya da raporda bellek eğrisinden tahmin olarak yazarız.
+
+**Adımlar** (Cloud Shell; proje: `gcloud config set project <PROJE_ID>`):
+
+```bash
+# 0) kodu al
+git clone -b defne/cluster https://github.com/itu-itis23-fikir23/wiki-editwar.git && cd wiki-editwar
+B=gs://wiki-editwar-100574367688
+
+# 1) 5 yılı bucket'a indir (Aralık 2021 - Kasım 2026). Var olan 12 ay atlanır. Cloud Shell kapanırsa aynı komutu tekrar verin.
+BUCKET=$B bash scripts/gcp_download.sh 2021-12 2026-11
+
+# 2) küme (1 yılda kullandığımız; deneme hesabının 12 vCPU kotasına sığıyor)
+gcloud dataproc clusters create ew-5y --region=europe-west1 --zone=europe-west1-b --image-version=2.2-debian12 \
+  --master-machine-type=n2-highmem-2 --master-boot-disk-type=pd-standard --master-boot-disk-size=50 \
+  --num-workers=2 --worker-machine-type=n2-standard-4 --worker-boot-disk-type=pd-balanced --worker-boot-disk-size=100 \
+  --max-idle=1h --max-age=8h
+
+# 3) kodu bucket üzerinden master'a taşı (düğümlerin interneti yok)
+tar czf /tmp/code.tgz src scripts reference && gcloud storage cp /tmp/code.tgz $B/code.tgz
+gcloud compute ssh ew-5y-m --zone=europe-west1-b --tunnel-through-iap
+#   --- master'da ---
+mkdir -p ~/w && cd ~/w && gcloud storage cp gs://wiki-editwar-100574367688/code.tgz . && tar xzf code.tgz
+BUCKET=gs://wiki-editwar-100574367688 LEVEL=5y EXECS=4 STEPS="01_to_parquet 03_reverts 03_reverts_b" \
+  nohup bash scripts/dataproc_pipeline.sh > run5y.out 2>&1 &
+tail -f logs_gcp/5y_full_4exec/summary.txt          # "BITTI" yazınca bitti; Ctrl+C sadece izlemeyi kapatır
+gcloud storage cp -r logs_gcp results_gcp gs://wiki-editwar-100574367688/results/5y/
+exit
+#   --- Cloud Shell'e döndünüz ---
+gcloud dataproc clusters delete ew-5y --region=europe-west1 --quiet     # MUTLAKA
+```
+
+**Pandas ve Spark tek makinede.** Kendi bilgisayarınızda, WSL'de, ~15–20 GB boş disk lazım:
+
+```bash
+mkdir -p runs/5y/parquet && gcloud storage cp -r gs://wiki-editwar-100574367688/runs/5y/parquet/revisions runs/5y/parquet/
+export PYTHONPATH=src DATA_DIR=runs/5y RESULTS_DIR=runs/5y/results SIZE_LABEL=5y LOCAL=1 DRIVER_MEM=24g
+/usr/bin/time -v python src/09_pandas_baseline.py 2>&1 | tail -30   # MemoryError / "Killed" = beklenen bulgu; "Maximum resident set size" satırını not edin
+python src/03_reverts.py                                            # aynı iş Spark ile
+```
+
+**Kurallar:**
+- GCP'de "Upgrade" (ücretli hesaba geçiş) düğmesine basılmayacak.
+- Küme iş bitince silinecek. `--max-idle`/`--max-age` sadece emniyet kemeri.
+- Kotalar: toplam 12 vCPU, 250 GB SSD. Daha büyük küme kurulamaz.
+- Projeye eklenen kişilere Editor rolü yeterli, Owner/Billing verilmeyecek.
 
 ---
 
@@ -357,111 +434,6 @@ D0 karşılaştırması için `parquet/conflict_page_days_d0` geçici olarak `co
 
 ---
 
-## Tahmin sonuçları (1 yıl, kavga tanımı v2)
-
-Bütün sonuçlar `runs/1y` üzerinde, `04b --as-default` ile v2 etiketleri varsayılan yapıldıktan sonra üretildi.
-
-**Test düzeni:** son 4 ay (Ağustos–Kasım 2026) ayrı ayrı test edildi. Her ay için model sadece o aydan önceki verilerle eğitildi (rolling-origin). Sonuçlar 4 ayın birleşimi.
-
-**Metrikler:** %95 güven aralıkları sayfa bazlı bootstrap ile hesaplandı (300 tekrar). Accuracy kullanılmadı. Olaylar çok nadir; örneğin yeni kavgada adayların %99,76'sı negatif. Bu yüzden her şeye "kavga yok" diyen bir model bile %99,76 accuracy alır. Onun yerine kullanılanlar:
-- **AP** (PR eğrisi altındaki alan): nadir olayı ne kadar iyi sıraladığı.
-- **lift@k:** en riskli k tahminde, rastgeleye göre kaç kat fazla gerçek olay olduğu.
-- **"İlk 200'de doğru"** = lift@200 × taban oran × 200.
-
-### Önemli düzeltme: gelecek sızıntısı
-
-İlk denemede kavgalı günler epizotun ilk revert'inden başlatılmıştı. Bir epizotun savaş olup olmadığı ise ancak 2. tur geldiğinde belli oluyor. Bu sızıntıyla "kavga yarın sürer mi" sorusunda random forest **AP 0,61** aldı; aynı model D0 ile 0,04'te kalıyordu.
-
-Etiket "savaşın ilan edildiği andan itibaren" (`esc_ts`) olarak düzeltildi (bkz. Tanım v2, madde 5). Aşağıdaki bütün v2 sonuçları düzeltilmiş etiketlerle.
-
-### Soru 1: Bir sayfada yarın edit war olacak mı? (`08b_ml_eval.py`)
-
-Adaylar: son 7 günde en az bir revert'i olan sayfa-günler. Öznitelikler t gününün sonuna kadar olan bilgiden hesaplanıyor, etiket t+1 gününden geliyor.
-
-| Görev | Test satırı | Gerçek olay | Taban oran | Basit kural¹ AP | LR AP | **RF+user AP** [%95 GA] | Rastgeleye göre | İlk 200'de doğru |
-|---|---|---|---|---|---|---|---|---|
-| Yeni kavga, 14 gün sakin (`--mode onset`) | 530.505 | 1.276 | %0,24 | 0,011 | 0,020 | **0,034** [0,030–0,040] | 14× | ~18 |
-| Yeni kavga, 7 gün sakin (`--calm-days 7`) | 532.290 | 1.307 | %0,25 | 0,012 | 0,022 | **0,034** [0,030–0,039] | 13× | ~19 |
-| Kavga yarın sürer mi (`--mode all`) | 540.004 | 2.003 | %0,37 | 0,041 | 0,094 | **0,140** [0,126–0,157] | 38× | ~94 |
-
-¹ Basit kural: son 3 gündeki revert sayısına göre sırala. "All" modunda "bugün kavga varsa yarın da var" (persist) kuralı da var: AP 0,057.
-
-- **Random forest basit kuralın ~3 katı iyi.** Güven aralıkları çakışmıyor, 4 ayın hepsinde aynı sonuç.
-- **Kullanıcı geçmişi öznitelikleri** (editörlerin bu güne kadarki revert sayısı) RF'ye küçük bir katkı yapıyor (0,031 → 0,034).
-- **14 ile 7 gün sakinlik arasında fark yok.** 8–14 gün önceki bir kavga, yeni kavgayı daha tahmin edilebilir yapmıyor.
-- **Yorum:** önceliklendirme için faydalı ("bugün şu 200 sayfaya bak" denirse rastgeleye göre ~37 kat fazla kavga yakalanır), ama tek başına bir alarm sistemi değil (ilk 200'ün ~%91'i boşa çıkıyor).
-
-**Eski tanımla (D0) karşılaştırma.** Aynı betik, aynı aylar, sadece etiket farklı:
-
-| | D0 taban | D0 en iyi AP | D0 rastgeleye göre | **v2 en iyi AP** | **v2 rastgeleye göre** |
-|---|---|---|---|---|---|
-| Yeni kavga (14 gün) | %0,56 | 0,018 | 3,3× | **0,034** | **14×** |
-| Kavga yarın sürer mi | %0,73 | 0,038 | 5,2× | **0,140** | **38×** |
-
-v2 hem mutlak hem göreli olarak **daha tahmin edilebilir**. D0'da "bugün kavga varsa yarın da var" kuralı neredeyse rastgele seviyede (AP 0,015, taban 0,0073): D0'ın "kavgaları" ertesi güne taşmıyor, tek seferlik olaylar gibi davranıyor. Gerçek kavgalar ise öncesinde işaret veriyor (sayfa ısınıyor, aynı kişiler geri dönüyor). Doğru etiket hem daha geçerli hem daha öğrenilebilir.
-
-### Soru 2: İlk karşılıklı revert edit war'a dönüşecek mi? (`13_escalation.py`)
-
-**Tetik:** bir revert zincirinde bir kullanıcının ilk kez hem geri alıp hem geri alındığı an ("A, B'yi geri aldı; B de A'yı geri aldı"). 1 yılda 66.082 tetik var.
-
-**Etiket:** zincir 24 saat içinde v2 edit war'ı olarak ilan edildi mi? **Öznitelikler** sadece o ana kadarki revert akışından ve kullanıcı/sayfa meta verisinden hesaplanıyor, yani aynısı Kafka akışında gerçek zamanlı hesaplanabilir:
-- zincirin şu ana kadarki hali,
-- iki tarafın deneyimi ve yetkileri,
-- kullanılan araç ve özet,
-- sayfanın ve kişilerin geçmiş kavgaları.
-
-| Model | AP [%95 GA] | ROC-AUC | En riskli %5'te precision / recall | En riskli %10'da precision / recall |
-|---|---|---|---|---|
-| Rastgele (taban) | 0,136 | 0,50 | 0,136 / 0,05 | 0,136 / 0,10 |
-| Zincirdeki revert sayısı | 0,173 [0,161–0,181] | 0,55 | 0,248 / 0,091 | 0,222 / 0,163 |
-| Sayfanın son 90 gündeki savaşları | 0,164 [0,155–0,177] | 0,53 | 0,262 / 0,096 | 0,200 / 0,147 |
-| Kişilerin son 90 gündeki savaşları | 0,150 [0,142–0,159] | 0,53 | 0,155 / 0,057 | 0,158 / 0,116 |
-| Lojistik regresyon | 0,258 [0,245–0,273] | 0,69 | 0,347 / 0,127 | 0,310 / 0,228 |
-| Random forest | 0,255 [0,240–0,268] | 0,68 | 0,349 / 0,128 | 0,307 / 0,226 |
-| **Gradient boosted trees** | **0,264** [0,248–0,278] | **0,69** | **0,354 / 0,130** | **0,318 / 0,233** |
-
-Test kümesi: 20.488 tetik, 2.789'u (%13,6) dönüşmüş.
-
-- **Üç model de baseline'ların açıkça önünde,** ama kendi aralarındaki farklar güven aralıkları içinde. Sınır modelde değil, bilgide.
-- **En önemli öznitelikler** (GBT ve RF önemleri):
-  1. karşı tarafın ne kadar hızlı geri koyduğu (`log_secs_to_revert`), açık ara;
-  2. iki tarafın düzenleme sayısı ve hesap yaşı;
-  3. geri alınan değişikliğin büyüklüğü;
-  4. zincirdeki kişi sayısı;
-  5. özet uzunluğu, saat, sayfanın son 30 günlük revert hareketi.
-
-**Eğitim süreci:**
-- **Lojistik regresyon** her ayda ~10 iterasyonda yakınsıyor (kayıp 0,693 → 0,643).
-- **GBT'de** ağaç ekledikçe test kaybı Eylül ve Kasım'da 60 ağaca kadar düşüyor. Ekim'de 30 ağaçta dip yapıp hafifçe yükseliyor (0,748 → 0,751), yani hafif aşırı öğrenme.
-- Spark GBT'sinin kaybı LR'nin log-loss'uyla aynı ölçekte değil; sadece eğrinin şekli karşılaştırılmalı.
-- RF ve GBT önemleri `results/escalation_importance.csv` içinde.
-
-### Kavga grafı v2 (`07b_graph_v2.py`)
-
-`07_graph.py` bütün revert'leri kullandığı için grafın merkezinde vandalizm devriyeleri çıkıyordu. `07b` aynı NetworkX/GraphFrames hesaplarını sadece v2 edit war epizotlarının içindeki revert'lerle yapıyor.
-
-- **22.756 kullanıcı** en az bir kavgaya karışmış.
-- **Kavga başına katılımcı:** medyan 4, %90'ı 8 kişiden az, %99'u 25'ten az. Tipik edit war iki kişilik değil.
-- **Kavga başına revert:** medyan 6.
-- **Tekrarlayanlar:** kullanıcıların sadece **%10,7'si** 3 veya daha fazla kavgaya karışmış (%2,3'ü 10+). Ama kavgaların **%95,2'sinde** bu "tekrarlayan" kişilerden en az biri var. Bunların kavgacı mı, yoksa kavgaları bastıran deneyimli editörler mi olduğu ayrıca incelenmeli.
-- **En büyük "ittifak" topluluğu** (aynı kişiyi aynı kavgada geri alanlar): 232 kişi.
-
-### Çalıştırma
-
-```bash
-export PYTHONPATH=src DATA_DIR=runs/1y RESULTS_DIR=runs/1y/results SIZE_LABEL=1y LOCAL=1 DRIVER_MEM=24g
-python src/04b_editwar_v2.py --an3 reference/an3_reports.csv --blocks reference/block_log.csv --as-default
-python src/08b_ml_eval.py --mode onset --folds 4 --test-days 30                   # ~8 dk (16 çekirdek)
-python src/08b_ml_eval.py --mode onset --calm-days 7 --folds 4 --test-days 30
-python src/08b_ml_eval.py --mode all --folds 4 --test-days 30
-python src/13_escalation.py                                                       # ~5 dk
-python src/07b_graph_v2.py
-```
-
-D0 karşılaştırması için `parquet/conflict_page_days_d0` geçici olarak `conflict_page_days` yerine konup 08b `RESULTS_DIR=runs/1y/results_d0` ile çalıştırıldı.
-
----
-
 ## Ölçeklenebilirlik: tek makine, GCP Dataproc, formatlar, akış (1 yıl)
 
 Ham sayılar `reports/1year/` altında:
@@ -620,10 +592,7 @@ Sayılar her koşuda aynı (10.480.802 revizyon, 555.880 revert).
 
 ### Sıradaki / konuşulacaklar
 
-1. Ölçümleri 3 tekrarla yenilemek (`REPS=3`), simülede ve Dataproc'ta; Dataproc'ta daha hızlı disk (pd-balanced / daha büyük disk) ile tekrar.
-2. Veriyi büyütmek: 1 yıl yapıldı (yukarıda), sırada 2 ve 5 yıl.
-3. **Kavga tanımı:** şu anki tanım (aynı gün karşılıklı ≥1 revert, geçici hesap/IP dahil) vandalizm temizliğini de "edit war" sayıyor. Graftaki merkezi düğümlerin devriye hesaplarına benzemesi ve controversial listesiyle düşük eşleşme muhtemelen bundan. → v2 önerisi yukarıda ("Kavga (edit war) tanımı v2"); ekipçe karar verilmeli.
-4. Kafka yük testini 3RR düzeltmesiyle tekrar koşmak.
+Bu listedeki maddelerin hepsi yapıldı: 3 tekrarlı ölçümler, 1 yıl, kavga tanımı v2, Kafka v2. Güncel durum ve kalan işler en üstteki "Devir notu" bölümünde.
 
 ---
 
