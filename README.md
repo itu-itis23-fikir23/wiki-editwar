@@ -109,9 +109,13 @@ AN3 recall'unun paydası, veride sayfası eşleşen 814 şikâyet. "Teyit edilen
    - Rollback, Twinkle, RedWarn ve Ultraviolet tek başına vandalizm sayılmaz, çünkü içerik kavgalarında da kullanılıyorlar. Örneğin AN3'te rollback ile kavga eden ve bu yüzden rollback yetkisi alınan bir kullanıcı var.
 3. Bir sayfanın kalan revert'leri zamana göre sıralanır. Aralarında **24 saatten uzun boşluk** olmayanlar tek bir epizottur. Takvim günü sınırı yoktur.
 4. Epizotta **en az bir kullanıcı hem en az 2 kez geri aldıysa hem de en az 2 kez geri alındıysa** epizot bir edit war'dır. Yani en az iki tur karşılıklı üstüne yazma var. Karşı tarafın tek kişi olması gerekmez.
-5. Kavgalı sayfa-günler: epizotun başladığı günden bittiği güne kadar her gün.
+5. Kavgalı sayfa-günler (`conflict_page_days_v2`, tahmin modelinin etiketi): savaşın **ilan edildiği** günden (bir kullanıcının 2. kez geri alıp 2. kez geri alındığı an, `esc_ts`) epizotun bittiği güne kadar her gün.
+   - **Neden ilk revert'ten değil?** Bir epizotun savaş olup olmadığı ancak 2. tur geldiğinde belli oluyor. İlk revert'in gününü de "kavgalı" saymak o günün etiketine geleceği sızdırıyordu.
+   - Savaşların %39'unda ilan, ilk revert'ten sonraki bir takvim gününde oluyor. İlk revert ile ilan arasındaki süre medyan 5,6 saat, %90'ı 29 saatten kısa.
+   - Bu sızıntı "all" modunda random forest'a AP 0,61 kazandırmıştı, oysa D0 ile aynı model 0,04'te kalıyordu. Fark buradan geliyor.
+   - Tespit/doğrulama ölçümleri (AN3, engeller) epizotun tam aralığını (ilk revert → bitiş) kullanıyor. `--label-days full` eski (sızdıran) gün etiketini verir.
 
-**1 yıllık sonuç:** 9.607 edit war epizotu, 16.280 kavgalı sayfa-gün, 8.310 sayfa. D0'da bu sayılar 48.974 sayfa-gün ve 37.513 sayfaydı. Epizotların medyan süresi 12 saat, %90'ı 1,7 günden kısa. Spark sürümü pandas'taki deneme tezgâhıyla birebir aynı sayıları veriyor. Bot dışı geri alma işlemlerinin %20,8'i vandalizm/spam/sock temizliği olarak atılıyor.
+**1 yıllık sonuç:** 9.607 edit war epizotu, 8.310 sayfa. Kavgalı sayfa-gün sayısı nedensel etiketle 11.810, ilk revert'ten sayılınca 16.280 (aşağıdaki tablolardaki sayfa-gün sütunları bu ikincisi). D0'da bu sayılar 48.974 sayfa-gün ve 37.513 sayfaydı. Epizotların medyan süresi 12 saat, %90'ı 1,7 günden kısa. Spark sürümü pandas'taki deneme tezgâhıyla birebir aynı sayıları veriyor. Bot dışı geri alma işlemlerinin %20,8'i vandalizm/spam/sock temizliği olarak atılıyor.
 
 `04b` kendi değerlendirmesini de yazıyor (`results/editwar_v2_eval.csv`):
 - AN3'te paydası sadece en az bir revert'i olan sayfalara ait şikâyetler (793), bu yüzden recall biraz yüksek çıkıyor: D0 0,801, v2 0,631. Örtüşme D0'da %1,68, v2'de %5,23.

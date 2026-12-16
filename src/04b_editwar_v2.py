@@ -54,7 +54,22 @@ def vandal_flag(df):
     return (tag_hit | com.rlike(VAND_RE)) & ~com.rlike(GOOD_RE)
 
 
-def build(spark, k=2, gap_hours=24, blocks=None):
+def escalation_times(a, k):
+    """Her epizotun 'savaş ilan edildiği' an: bir kullanıcının hem k. kez geri aldığı hem k. kez geri
+    alındığı ilk an. Bu an o güne kadarki revert'lerle bilinebilir (gelecek bilgisi gerekmez)."""
+    ev = (a.select("page_id", "ep", F.col("reverter").alias("u"), "ts", "reverting_rev",
+                   F.lit(1).alias("rv"), F.lit(0).alias("rd")).dropDuplicates(["page_id", "ep", "u", "reverting_rev"])
+          .union(a.select("page_id", "ep", F.col("reverted").alias("u"), "ts", "reverting_rev",
+                          F.lit(0).alias("rv"), F.lit(1).alias("rd")).dropDuplicates(["page_id", "ep", "u", "reverting_rev"])))
+    wu = (Window.partitionBy("page_id", "ep", "u").orderBy("ts", "reverting_rev", "rv")
+          .rowsBetween(Window.unboundedPreceding, 0))
+    ev = ev.withColumn("c_rv", F.sum("rv").over(wu)).withColumn("c_rd", F.sum("rd").over(wu))
+    return (ev.filter((F.col("c_rv") >= k) & (F.col("c_rd") >= k))
+            .groupBy("page_id", "ep").agg(F.min("ts").alias("esc_ts_long"))
+            .withColumn("esc_ts", F.col("esc_ts_long").cast("timestamp")).drop("esc_ts_long"))
+
+
+def build(spark, k=2, gap_hours=24, blocks=None, label_days="causal"):
     e = spark.read.parquet(C.path("parquet", "reverts_enriched"))
     e = e.filter(~F.col("reverter_is_bot") & ~F.col("reverted_is_bot"))
     e = e.withColumn("vand", vandal_flag(e))
@@ -97,11 +112,16 @@ def build(spark, k=2, gap_hours=24, blocks=None):
               F.countDistinct("reverting_rev").alias("n_reverts"),
               F.last("page_title", ignorenulls=True).alias("page_title"))
           .join(top, ["page_id", "ep"]).join(users, ["page_id", "ep"]))
-    wars = ep.filter(F.col("k_max") >= k)
+    wars = ep.filter(F.col("k_max") >= k).join(escalation_times(a, k), ["page_id", "ep"], "left")
     wars.write.mode("overwrite").parquet(C.path("parquet", "editwar_episodes_v2"))
     wars = spark.read.parquet(C.path("parquet", "editwar_episodes_v2"))
 
-    days = (wars.withColumn("day", F.explode(F.sequence(F.to_date("start"), F.to_date("end"))))
+    # Kavgalı sayfa-günler. "causal" (varsayılan): savaşın ilan edildiği günden (esc_ts) bitişe kadar.
+    # Böylece t günü etiketi sadece t gününün sonuna kadar olan revert'lerle belirlenir; tahmin
+    # modelinin öznitelikleri (bugün/son 7/14 günde kavga var mı) geleceği sızdırmaz.
+    # "full": epizotun ilk revert'inden bitişe kadar (tespit/doğrulama için daha uygun, ML için sızdırır).
+    first = F.to_date("esc_ts") if label_days == "causal" else F.to_date("start")
+    days = (wars.withColumn("day", F.explode(F.sequence(first, F.to_date("end"))))
             .groupBy("page_id", "day").agg(F.count("*").alias("n_episodes"), F.max("k_max").alias("k_max")))
     days.write.mode("overwrite").parquet(C.path("parquet", "conflict_page_days_v2"))
     part = (a.select("page_id", "ep", F.col("reverter").alias("u"))
@@ -215,6 +235,8 @@ def main():
     ap.add_argument("--blocks", default=None, help="reference/block_log.csv (12b); varsa doğrulamada kullanılır")
     ap.add_argument("--block-filter", action="store_true",
                     help="geri alınanı 7 gün içinde vandalizm/spam engeli yiyen revert'leri de at (isteğe bağlı)")
+    ap.add_argument("--label-days", choices=["causal", "full"], default="causal",
+                    help="causal: ilan anından bitişe (ML için, sızıntısız); full: ilk revert'ten bitişe")
     ap.add_argument("--as-default", action="store_true")
     a = ap.parse_args()
 
@@ -222,9 +244,13 @@ def main():
     bpath = find_ref(a.blocks, "block_log.csv")
     blocks = load_blocks(spark, bpath).cache() if bpath else None
     with C.Timer() as t:
-        wars, days, part = build(spark, a.k, a.gap_hours, blocks if a.block_filter else None)
+        wars, days, part = build(spark, a.k, a.gap_hours, blocks if a.block_filter else None, a.label_days)
     n_ep, n_days, n_pages = wars.count(), days.count(), days.select("page_id").distinct().count()
-    print(f"edit war epizotu (v2, k>={a.k}, {a.gap_hours:g}s zincir): {n_ep} | kavgalı sayfa-gün: {n_days} | sayfa: {n_pages}")
+    print(f"edit war epizotu (v2, k>={a.k}, {a.gap_hours:g}s zincir): {n_ep} | kavgalı sayfa-gün ({a.label_days}): "
+          f"{n_days} | sayfa: {n_pages}")
+    wars.select(F.expr("percentile_approx((cast(esc_ts as long) - cast(start as long)) / 3600.0, array(0.5, 0.9))")
+                .alias("ilk_revert_ile_ilan_arasi_saat_p50_p90"),
+                F.avg((F.to_date("esc_ts") > F.to_date("start")).cast("int")).alias("ilan_ertesi_gun_payi")).show(truncate=False)
     C.log_bench("editwar_v2", os.environ.get("MODE_LABEL", "spark-local"), os.environ.get("SIZE_LABEL", "1month"), t.seconds)
 
     print("En çok kavga günü olan sayfalar (v2):")
