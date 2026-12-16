@@ -1,10 +1,66 @@
-# defne/cluster: 3RR düzeltmesi, simüle küme ve GCP Dataproc'ta ilk çok düğümlü çalıştırma (Defne)
+# defne/cluster: kavga tanımı v2, 1 yıllık veri, tahmin, gerçek zamanlı akış, simüle küme ve GCP Dataproc
 
 Bu dal `doga/duzeltmeler`'den açıldı. Doğa'nın aşağıdaki README'si olduğu gibi duruyor; bu bölüm sadece bu dalda eklenenleri anlatıyor.
 
+## Buradan başla (özet)
+
+**Ne değişti:**
+- **Veri** 2026-11 snapshot'ına geçti ve **1 yıla** (Aralık 2025 – Kasım 2026) büyütüldü: 6,8 GB bz2, 43,5 GB açılmış, 42,7 M makale revizyonu.
+- **Kavga tanımı v2:**
+  - vandalizm temizliği hariç;
+  - 24 saatlik revert zinciri;
+  - bir kullanıcı en az 2 kez geri alıp en az 2 kez geri alınmış olmalı.
+  - İki gerçek kaynakla doğrulandı: WP:AN3 şikâyetleri ve "edit warring" engellemeleri. Bulunan kavgaların doğrulanma oranı D0'ın ~3 katı.
+- **İki tahmin sorusu** (son 4 ay, ayrı ayrı ve sadece geçmişle eğitilerek test edildi):
+  1. **Yarın kavga olacak mı?** Yeni kavgada en iyi model rastgeleye göre 14×, devam eden kavgada 38×; basit kuralın ~3 katı. Gerçek kavgalar (v2) eski tanımın (D0) yakaladıklarından daha tahmin edilebilir.
+  2. **İlk karşılıklı revert edit war'a dönüşecek mi?** Taban %13,6, en riskli %5'te %35 isabet. En güçlü işaret: karşı tarafın ne kadar hızlı geri koyduğu.
+- **Graf v2:** sadece gerçek kavgalardan kuruldu. Kavga başına ortanca 4 kişi var. Kullanıcıların %11'i kavgaların %95'inde yer alıyor.
+- **Kafka akışı v2:** olay olay zincir izleme, erken uyarı (ESC) ve kavga ilanı (WAR). Çevrimdışıyla birebir aynı sonuç veriyor; uyarı gecikmesi 1–3 sn, işleme hızı ~19 bin olay/sn.
+- **Bir sızıntı yakalandı ve düzeltildi.** Kavgalı günler artık savaşın ilan edildiği andan sayılıyor. Ayrıntısı aşağıda.
+
+**Takımın dosyalarında değişenler:** sadece iki küçük ek, ikisi de varsayılan davranışı değiştirmiyor:
+- `08b_ml_eval.py`'ye `--calm-days` seçeneği eklendi (varsayılan 14 = eski davranış).
+- Daha önceki 3RR düzeltmesi (`04`, `05`, `06`; aşağıda).
+
+Gerisi yeni dosyalar: `01b`, `04a`, `04b`, `05b`, `06b`, `07b`, `12`, `12b`, `13`, `scripts/run_level.sh`, `scripts/stream_v2_demo.sh`.
+
+**GitHub'da olmayanlar:** veri ve ara çıktılar (`runs/`, `data/`). Çok büyükler ve `.gitignore`'da. Sonuç sayılarının hepsi bu README'de, doğrulama verileri `reference/` altında: `an3_reports.csv`, `block_log.csv`, `controversial_issues.txt`. Kafka'nın kendisi Docker imajından geliyor (`docker compose up -d`).
+
+**Baştan üretmek için** (WSL/Linux; ~1 saat, 16 çekirdekte):
+
+```bash
+# 1) 12 aylık veriyi indir (~6,8 GB)
+mkdir -p runs/snap2026-11/raw_all && cd runs/snap2026-11/raw_all
+for M in 2025-12 $(seq -f "2026-%02g" 1 11); do
+  wget -c https://dumps.wikimedia.org/other/mediawiki_history/2026-11/enwiki/2026-11.enwiki.$M.tsv.bz2; done
+cd -
+# 2) temel pipeline (Parquet, revert'ler, D0, Pandas karşılaştırması)
+bash scripts/run_level.sh 1y "2025-12 $(seq -s ' ' -f '2026-%02g' 1 11)"
+# 3) kavga tanımı v2 (AN3 ve engelleme dosyaları reference/ altında hazır)
+export PYTHONPATH=src DATA_DIR=runs/1y RESULTS_DIR=runs/1y/results SIZE_LABEL=1y LOCAL=1 DRIVER_MEM=24g
+python src/01b_revert_meta.py
+python src/04a_enrich_reverts.py
+python src/04b_editwar_v2.py --an3 reference/an3_reports.csv --blocks reference/block_log.csv --as-default
+# 4) tahmin, graf
+python src/08b_ml_eval.py --mode onset --folds 4 --test-days 30
+python src/08b_ml_eval.py --mode onset --calm-days 7 --folds 4 --test-days 30
+python src/08b_ml_eval.py --mode all --folds 4 --test-days 30
+python src/13_escalation.py
+python src/07b_graph_v2.py
+# 5) gerçek zamanlı akış (Docker Desktop açık olmalı)
+docker compose up -d && bash scripts/stream_v2_demo.sh 10000 && docker compose stop
+```
+
+**Sırada:**
+- GCP Dataproc'ta 1 yıl,
+- 2 ve 5 yıla ölçekleme (Pandas'ın belleğe sığmadığı nokta, modeller daha fazla veriyle iyileşiyor mu),
+- final raporu.
+
+---
+
 ## Kavga (edit war) tanımı v2 ve 1 yıllık veri
 
-Bu bölümdeki her şey yeni dosyalarla yapıldı. Doğa'nın ve Yusuf'un betiklerinin hiçbiri değişmedi. Eski tanım (`04_editwar.py`, aşağıda **D0**) olduğu gibi çalışmaya devam ediyor, karşılaştırmalar ona göre.
+Bu bölümdeki her şey yeni dosyalarla yapıldı (tek istisna: `08b_ml_eval.py`'ye varsayılanı değiştirmeyen `--calm-days` seçeneği). Eski tanım (`04_editwar.py`, aşağıda **D0**) olduğu gibi çalışmaya devam ediyor, karşılaştırmalar ona göre.
 
 ### Veri: 2026-11 snapshot'ı, 3 ay ve 1 yıl
 
