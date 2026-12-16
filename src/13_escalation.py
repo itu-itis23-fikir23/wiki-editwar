@@ -169,6 +169,10 @@ def top_frac(y, s, frac, rng):
     return float(y[o].mean()), float(y[o].sum() / max(y.sum(), 1))
 
 
+def dn_(s):
+    return (dt.date.fromisoformat(s) - dt.date(1970, 1, 1)).days
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--folds", type=int, default=4)
@@ -177,6 +181,10 @@ def main():
     ap.add_argument("--gbt-iter", type=int, default=60)
     ap.add_argument("--boot", type=int, default=300)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--save-model", default=None,
+                    help="GBT'yi --train-until öncesindeki tüm tetiklerle eğitip bu klasöre kaydet (06b akışı için)")
+    ap.add_argument("--train-until", default=None, help="YYYY-MM-DD: bu tarihten önceki tetiklerle eğit")
+    ap.add_argument("--skip-eval", action="store_true", help="sadece tabloyu kur / modeli kaydet")
     a = ap.parse_args()
 
     spark = C.get_spark("13_escalation")
@@ -189,6 +197,19 @@ def main():
     print(f"tetik (ilk karşılıklı revert): {n} | {a.horizon_hours:g} saat içinde edit war'a dönüşen: {pos} "
           f"({100.0 * pos / max(n, 1):.1f}%) | tablo {tb.seconds:.1f}s")
     C.log_bench("escalation_table", os.environ.get("MODE_LABEL", "spark-local"), os.environ.get("SIZE_LABEL", "1month"), tb.seconds)
+
+    if a.save_model:
+        cut = dn_(a.train_until) if a.train_until else t.agg(F.max("day_num")).first()[0] + 1
+        tr = t.filter(F.col("day_num") < cut - int(math.ceil(a.horizon_hours / 24.0)))
+        ntr, ptr = tr.count(), tr.filter("label = 1").count()
+        wpos = (ntr - ptr) / float(max(ptr, 1))
+        asm_ = VectorAssembler(inputCols=FEATS, outputCol="raw", handleInvalid="keep")
+        mdl = Pipeline(stages=[asm_, GBTClassifier(labelCol="label", featuresCol="raw", maxIter=a.gbt_iter,
+                                                   maxDepth=5, stepSize=0.1, seed=a.seed)]).fit(tr)
+        mdl.write().overwrite().save(a.save_model)
+        print(f"model kaydedildi: {a.save_model} | eğitim: {ntr} tetik, {ptr} dönüşen (< {a.train_until})")
+    if a.skip_eval:
+        return
 
     mx = t.agg(F.max("day_num")).first()[0]
     last = mx - int(math.ceil(a.horizon_hours / 24.0))  # etiketi tam gözlenemeyen son gün(ler) atılır

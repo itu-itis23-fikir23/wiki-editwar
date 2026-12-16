@@ -234,6 +234,37 @@ Test kümesi: 20.488 tetik, 2.789'u (%13,6) dönüşmüş.
 - **Tekrarlayanlar:** kullanıcıların sadece **%10,7'si** 3 veya daha fazla kavgaya karışmış (%2,3'ü 10+). Ama kavgaların **%95,2'sinde** bu "tekrarlayan" kişilerden en az biri var. Bunların kavgacı mı, yoksa kavgaları bastıran deneyimli editörler mi olduğu ayrıca incelenmeli.
 - **En büyük "ittifak" topluluğu** (aynı kişiyi aynı kavgada geri alanlar): 232 kişi.
 
+### Gerçek zamanlı akış v2 (`05b_producer_v2.py`, `06b_stream_v2.py`)
+
+`06_stream_alerts.py` değişmedi. Eski akış 24 saatlik kayan pencerelerde "iki yönlü revert" (D0) ve 3RR arıyordu. v2 akışı ise her sayfanın revert zincirini **olay olay** izliyor. Tanım `04b` ile birebir aynı: vandalizm filtresi, 24 saatlik zincir, k≥2.
+
+İki tür uyarı üretiyor:
+- **ESC (erken uyarı):** zincirde ilk karşılıklı revert geldiği anda, `13_escalation.py`'nin kaydettiği GBT modeli "24 saatte edit war'a dönüşme" olasılığını hesaplıyor. Öznitelikler akışın kendi durumundan çıkıyor: sayfa ve kişi geçmişi, zincir, mesajdaki kullanıcı bilgileri.
+- **WAR (ilan):** bir kullanıcı 2. kez geri alıp 2. kez geri alındığı anda.
+
+**Çalışma düzeni.** Durum, Spark Structured Streaming'in `foreachBatch`'i içinde sürücüde tutuluyor. Kafka anahtarı `page_id`, bu yüzden bir sayfanın olayları sırasıyla geliyor.
+
+**Demo düzeni.** Ağustos–Kasım 2026 yeniden akıtılıyor:
+- Ağustos–Eylül sadece durumu ısıtıyor; sayfa ve kişi geçmişi bu sürede kuruluyor.
+- Ekim–Kasım skorlanıyor.
+- Model sadece 1 Ekim öncesi tetiklerle eğitildi.
+
+**Kafka'sız test** (`--source dir`, 2 çekirdek; 480.075 olay, 25 batch):
+
+| | Sonuç |
+|---|---|
+| WAR uyarısı (Eki–Kas) | **1.458**: çevrimdışı `04b` ile **birebir aynı** |
+| ESC tetiği | **9.813**: çevrimdışı ile **birebir aynı** |
+| Akıştaki ESC skorlarının başarısı | AP 0,252; en riskli %5'te precision 0,342 (taban 0,139). Çevrimdışı `13` ile aynı seviye |
+| İşleme hızı | ~14.000 olay/sn (sadece batch işleme süresi) |
+
+Gecikme sadece Kafka modunda anlamlı; ölçümü `scripts/stream_v2_demo.sh` yapıyor.
+
+```bash
+docker compose up -d                       # Kafka
+bash scripts/stream_v2_demo.sh 10000       # gerekirse önce modeli eğitir, topic açar, dinleyici + üretici
+```
+
 ### Çalıştırma
 
 ```bash
