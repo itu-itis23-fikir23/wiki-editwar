@@ -1,0 +1,2 @@
+revert sayısı (pandas-parquet): 555880 | süre: 4.45s | peak_rss_mb=3817.8
+[bench] revert_selfjoin | pandas-parquet | 3month | 4.4s peak_rss_mb=3817.8

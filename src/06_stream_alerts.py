@@ -7,7 +7,7 @@ Kullanım:
   LOCAL=1 python src/06_stream_alerts.py --source dir --input data/stream_in --once
 
 Alarmlar (olay zamanına göre, 24 saatlik pencere, 1 saat kaydırma):
-  * 3RR   : aynı kullanıcı aynı sayfada pencerede >3 revert
+  * 3RR   : aynı kullanıcı aynı sayfada pencerede >3 geri alma işlemi (farklı reverting_rev)
   * WAR   : aynı sayfada pencerede, iki kullanıcı birbirini iki yönde de geri almış (>=1 çift)
 Not: kayan pencere yüzünden aynı patlama birden fazla pencerede alarm üretir; raporda
 (sayfa, kullanıcı) bazında tekilleştirin.
@@ -30,6 +30,7 @@ SCHEMA = T.StructType([
     T.StructField("revert_ts", T.StringType()),
     T.StructField("reverter", T.StringType()),
     T.StructField("reverted", T.StringType()),
+    T.StructField("reverting_rev", T.LongType()),
     T.StructField("ingest_ms", T.LongType()),
 ])
 
@@ -72,8 +73,10 @@ def main():
     ev = ev.withWatermark("ts", "1 day")
     win = F.window("ts", "24 hours", "1 hour")
 
+    # 3RR: mesaj = geri alınan revizyon; sayılan şey geri alma işlemi -> farklı reverting_rev sayısı
+    # (streaming'de countDistinct yok; collect_set'in boyu aynı işi görür)
     rr3 = (ev.groupBy(win, "page_id", "reverter")
-             .agg(F.count("*").alias("n"), F.max("ingest_ms").alias("max_ingest_ms"))
+             .agg(F.size(F.collect_set("reverting_rev")).alias("n"), F.max("ingest_ms").alias("max_ingest_ms"))
              .filter("n > 3")
              .select(F.lit("3RR").alias("type"), F.col("window.start").alias("win_start"),
                      "page_id", F.col("reverter").alias("who"), "n", "max_ingest_ms"))

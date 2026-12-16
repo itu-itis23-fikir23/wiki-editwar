@@ -6,6 +6,9 @@ Ortam değişkenleri (hepsi opsiyonel):
   DRIVER_MEM=4g   -> Spark driver belleği (RAM'inizden en az 3-4 GB eksik yazın).
   CORES=2         -> local[2] (çekirdek ölçekleme deneyi için; LOCAL yerine geçer)
   SHUFFLE_PARTS=32 -> shuffle bölüm sayısı (büyük veride 64-200'e çıkarın).
+  SPARK_MASTER=... -> Kümeye bağlan (ör. spark://spark-master:7077). LOCAL/CORES verilmişse onlar önceliklidir.
+                      Hiçbiri yoksa spark-submit'in/kümenin varsayılanı kullanılır (Dataproc'ta YARN).
+  SPARK_CONF="k=v;k=v" -> Ek Spark ayarları (ör. "spark.cores.max=4;spark.executor.cores=2").
 """
 import csv
 import os
@@ -13,6 +16,11 @@ import time
 
 DATA_DIR = os.environ.get("DATA_DIR", "data")
 RESULTS_DIR = os.environ.get("RESULTS_DIR", "results")
+
+
+def _is_uri(p):
+    """gs://, s3a://, hdfs://, file:// gibi adresler yerel dosya yolu değildir."""
+    return "://" in str(p)
 
 
 def path(*parts):
@@ -36,6 +44,8 @@ def get_spark(
         b = b.master(f"local[{cores}]")
     elif os.environ.get("LOCAL"):
         b = b.master("local[*]")
+    elif os.environ.get("SPARK_MASTER"):
+        b = b.master(os.environ["SPARK_MASTER"])
 
     b = (
         b.config("spark.driver.memory", os.environ.get("DRIVER_MEM", "4g"))
@@ -49,9 +59,15 @@ def get_spark(
     )
 
     if enable_hive:
-        wh_dir = os.path.abspath(path("warehouse"))
-        meta_dir = os.path.abspath(path("metastore_db"))
-        os.makedirs(wh_dir, exist_ok=True)
+        # Veri gs:// / hdfs:// gibi bir adresteyse warehouse da orada olmalı (bütün düğümler
+        # erişebilsin). os.path.abspath("gs://...") bozuk bir yerel yol üretiyordu.
+        if _is_uri(DATA_DIR):
+            wh_dir = path("warehouse")
+            meta_dir = os.path.abspath("metastore_db")  # metastore driver makinesinde kalır
+        else:
+            wh_dir = os.path.abspath(path("warehouse"))
+            meta_dir = os.path.abspath(path("metastore_db"))
+            os.makedirs(wh_dir, exist_ok=True)
         b = (
             b.config("spark.sql.warehouse.dir", wh_dir)
             .config(
@@ -66,6 +82,10 @@ def get_spark(
 
     if extra_packages:
         b = b.config("spark.jars.packages", ",".join(extra_packages))
+
+    for kv in filter(None, os.environ.get("SPARK_CONF", "").split(";")):
+        k, v = kv.split("=", 1)
+        b = b.config(k.strip(), v.strip())
 
     spark = b.getOrCreate()
     spark.sparkContext.setLogLevel("WARN")

@@ -1,0 +1,13 @@
+step,mode,size,seconds,note
+to_parquet,dataproc-1exec,3month,734.94,
+to_parquet_bucketed,dataproc-1exec,3month,145.05,buckets=32
+revert_selfjoin,dataproc-1exec,3month,62.25,"src=plain-parquet,exchanges=2"
+revert_selfjoin,dataproc-1exec-bucketed,3month,51.79,"src=bucketed,exchanges=0"
+to_parquet,dataproc-2exec,3month,423.83,
+to_parquet_bucketed,dataproc-2exec,3month,82.1,buckets=32
+revert_selfjoin,dataproc-2exec,3month,44.31,"src=plain-parquet,exchanges=2"
+revert_selfjoin,dataproc-2exec-bucketed,3month,38.42,"src=bucketed,exchanges=0"
+to_parquet,dataproc-3exec,3month,309.55,
+to_parquet_bucketed,dataproc-3exec,3month,75.1,buckets=32
+revert_selfjoin,dataproc-3exec,3month,36.92,"src=plain-parquet,exchanges=2"
+revert_selfjoin,dataproc-3exec-bucketed,3month,33.33,"src=bucketed,exchanges=0"
