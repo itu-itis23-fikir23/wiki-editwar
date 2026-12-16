@@ -51,9 +51,17 @@ python src/07b_graph_v2.py
 docker compose up -d && bash scripts/stream_v2_demo.sh 10000 && docker compose stop
 ```
 
+**Bulut ve ölçekleme (ayrıntı: "Ölçeklenebilirlik" bölümü):**
+  - 1 yıllık pipeline'ın tamamı GCP Dataproc'ta aynı sonuçlarla çalıştı (91,5 dk).
+  - Executor 1→4: Parquet 2,3×, join 1,9× hızlanıyor.
+  - Bucketing join'i %17–40 hızlandırıyor.
+  - HDFS, Cloud Storage'dan %19 daha hızlı.
+  - Tek makinede `local[1→16]`: join 4,6×, Parquet 5,5×.
+  - Parquet sorgusu TSV.bz2'den ~600× hızlı.
+  - Kafka gecikmesi 100–10.000 olay/sn'de 0,6–2,4 sn (p50).
+
 **Sırada:**
-- GCP Dataproc'ta 1 yıl,
-- 2 ve 5 yıla ölçekleme (Pandas'ın belleğe sığmadığı nokta, modeller daha fazla veriyle iyileşiyor mu),
+- Pandas'ın belleğinin bittiği noktayı göstermek (4–5 yıllık stres testi ya da bellek eğrisinden tahmin),
 - final raporu.
 
 ---
@@ -451,6 +459,98 @@ python src/07b_graph_v2.py
 ```
 
 D0 karşılaştırması için `parquet/conflict_page_days_d0` geçici olarak `conflict_page_days` yerine konup 08b `RESULTS_DIR=runs/1y/results_d0` ile çalıştırıldı.
+
+---
+
+## Ölçeklenebilirlik: tek makine, GCP Dataproc, formatlar, akış (1 yıl)
+
+Ham sayılar `reports/1year/` altında:
+- `benchmarks_local.csv`, `benchmarks_dataproc.csv`, `stream_latency.csv`
+- grafikler `fig_scaling.png` ve `fig_stream_latency.png` (`make_figures.py` ile üretiliyor)
+
+Ortamlar:
+- **Tek makine:** WSL2, 16 mantıksal çekirdek, 48 GB.
+- **Küme:** GCP Dataproc 2.2 (Spark 3.5, YARN), `europe-west1`. Master `n2-highmem-2`, 2 worker `n2-standard-4` (pd-balanced 100 GB). Toplam 10 vCPU; deneme hesabının 12 vCPU kotasının içinde. Veri Cloud Storage'da.
+- **Ölçüm düzeni:** executor başına 2 çekirdek, 5 GB. Tekrar sayısı tablolarda yazıyor.
+
+### 1 yıllık pipeline'ın tamamı bulutta (`scripts/dataproc_pipeline.sh`, 4 executor)
+
+Parquet → revert'ler → D0 → v2 → AN3 ve engel doğrulaması → üç tahmin görevi → tırmanma, toplam **91,5 dakika**. Bütün sayılar tek makinedekilerle birebir aynı:
+- 42.741.130 revizyon, 2.098.982 revert;
+- D0: 48.974 sayfa-gün;
+- v2: 9.607 kavga, 11.810 sayfa-gün;
+- AN3 recall 0,631, engel recall 0,730;
+- LR AP'leri aynı.
+
+Random forest ve GBT AP'leri ±0,001–0,005 farklı. Ağaçların rastgeleliği veri bölünmesine bağlı olduğu için bu normal; hepsi güven aralıkları içinde.
+
+| Adım (bulut, 4 executor) | Süre |
+|---|---|
+| TSV.bz2 → Parquet (+ bucketed tablo) | 540 sn (+115 sn) |
+| Revert self-join | 52 sn |
+| `01b` revert meta | 453 sn |
+| `04b` v2 (bench) | 131 sn |
+| `08b` her tahmin görevi | 950–1.150 sn |
+| `13` tırmanma | 333 sn |
+
+### Executor ölçeklemesi (Dataproc)
+
+Self-join'lerde 3 tekrar, ortalama ± std. Parquet 1 tekrar.
+
+| Executor (çekirdek) | TSV→Parquet | Revert join | Revert join, bucketed (shuffle yok) | Bucketed kazancı |
+|---|---|---|---|---|
+| 1 (2) | 1.248 sn | 97,0 ± 2,9 sn | 58,1 ± 3,4 sn | %40 |
+| 2 (4) | 746 sn (1,67×) | 61,9 ± 2,1 sn (1,57×) | **38,0 ± 0,4 sn** (1,53×) | %39 |
+| 4 (8) | 540 sn (**2,31×**) | 51,9 ± 0,5 sn (**1,87×**) | 43,2 ± 0,3 sn (1,34×) | %17 |
+
+- **Bucketing veri büyüdükçe daha çok kazandırıyor.** 3 ayda join'i %10–17 hızlandırıyordu, 1 yılda %17–40.
+- **Bucketed join 4 executor'da 2'den yavaş.** 32 bucket'ın bazıları çok büyük (çok düzenlenen sayfalar aynı bucket'a düşüyor). Bu veri çarpıklığı (skew) olduğu için işçi eklemek en büyük görevi kısaltmıyor. Bucket sayısını artırmak (64–128) denenmedi.
+
+### Cloud Storage ile HDFS (4 executor, aynı revert join, 3 tekrar)
+
+| Okunan yer | Süre |
+|---|---|
+| Cloud Storage (`gs://`) | 52,0 ± 3,1 sn |
+| HDFS (`hdfs://`, `distcp` ile kopyalanmış) | 42,1 ± 2,5 sn (%19 daha hızlı) |
+
+Fark, verinin ağ üzerinden nesne deposundan okunmasının maliyeti. HDFS kümeyle birlikte silindiği için kalıcı veri Cloud Storage'da tutuldu.
+
+### Tek makinede çekirdek ölçeklemesi (Spark `local[n]`, `scripts/local_extras.sh`)
+
+| Çekirdek | Revert join, 1 yıl (3 tekrar) | Hızlanma | TSV→Parquet, 3 ay (1 tekrar) | Hızlanma |
+|---|---|---|---|---|
+| 1 | 57,6 ± 0,8 sn | 1,0× | 324 sn | 1,0× |
+| 2 | 30,2 ± 0,1 sn | 1,9× | 178 sn | 1,8× |
+| 4 | 17,7 ± 0,3 sn | 3,2× | 105 sn | 3,1× |
+| 8 | 13,4 ± 0,4 sn | 4,3× | 70 sn | 4,7× |
+| 16 | 12,6 ± 0,3 sn | 4,6× | 59 sn | 5,5× |
+
+- **4 çekirdeğe kadar neredeyse ideal**, sonra bellek ve disk bant genişliği sınırlıyor. 16 mantıksal çekirdeğin bir kısmı hyper-thread.
+- **Mutlak süreler tek makinede kümeden kısa.** 8 çekirdekte join 13 sn, kümede 8 çekirdekte 52 sn. Tek makine yerel SSD'den okuyor; küme ağ üzerinden Cloud Storage'dan okuyor ve shuffle verisini ağda taşıyor. Bulut vCPU'su da bir hyper-thread.
+- **Bu boyutta (1 yıl) iyi bir tek makine yeterli.** Kümenin değeri, makine ekledikçe süreyi düşürmesi ve tek makinenin belleğini aşan veride ortaya çıkıyor. Pandas belleği 3 ayda 3,8 GB, 1 yılda 13,7 GB; doğrusal giderse ~3,5 yılda 48 GB'ı aşar. Bu nokta henüz ölçülmedi.
+
+### TSV.bz2 ile Parquet (`14_format_bench.py`, 1 yıl, 16 çekirdek, 3 tekrar)
+
+**Sorgu:** makale revizyonlarının aylık sayısı ve geri alınanlar. İki formatın sonucu birebir aynı.
+
+| Format | Disk | Sorgu |
+|---|---|---|
+| Ham dump, TSV.bz2 (bütün olaylar, 78 metin sütunu) | 6,82 GB | 191,3 ± 3,5 sn |
+| Parquet (makale revizyonları, 28 tipli sütun, `ym` bölümlü) | 3,38 GB | 0,3 sn (ilk okuma 1,1 sn) |
+
+Fark ~600 kat. Bunun bir kısmı Parquet'in sütun bazlı ve sıkıştırılmış olmasından, bir kısmı da dönüşüm sırasında makale dışı olayların bir kez elenmiş olmasından geliyor. TSV'yi her sorguda yeniden açıp ayrıştırmak gerekiyor.
+
+### Kafka gecikmesi (`scripts/stream_v2_demo.sh`, 3 partition, tek broker)
+
+| Gönderim hızı | Olay | WAR gecikmesi p50 / p95 | ESC gecikmesi p50 / p95 | İşleme kapasitesi |
+|---|---|---|---|---|
+| 100/sn | 11.746 (1–3 Kasım) | 0,6 / 1,9 sn | 1,6 / 2,4 sn | 449/sn |
+| 1.000/sn | 111.920 (Kasım) | 1,2 / 2,0 sn | 1,5 / 2,4 sn | 4.135/sn |
+| 10.000/sn | 480.075 (Ağu–Kas) | 1,4 / 2,3 sn | 2,4 / 3,3 sn | 18.921/sn |
+
+- **Gecikme hızla neredeyse değişmiyor.** Çoğu 2 saniyelik mikro-batch tetiğinden geliyor. ESC'deki ek süre, her batch'te GBT modelinin çalışması.
+- **"İşleme kapasitesi"** sadece batch işleme süresine bölünmüş olay sayısı. Düşük hızda batch'ler küçük olduğu için sabit maliyet baskın, kapasite düşük görünüyor; 10.000/sn'de gelen yükün ~1,9 katı.
+- **İngilizce Wikipedia'nın gerçek revert hızı saniyede birkaç olay**, sistem bunun binlerce katını gecikme artmadan karşılıyor.
 
 ---
 
