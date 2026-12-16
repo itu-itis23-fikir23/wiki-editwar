@@ -21,4 +21,4 @@ sleep 60
 echo "=== üretici: $RATE olay/sn"
 python src/05b_producer_v2.py --from 2026-08-01 --to 2026-11-30 --rate $RATE --topic $TOPIC 2>&1 | tail -2
 wait $LP
-grep -v "WARN\|^Setting\|^To adjust\|batch " $LOG/stream_v2_$RATE.log | tail -25
+grep -v "WARN\|^Setting\|^To adjust\|^  batch " $LOG/stream_v2_$RATE.log | tail -25

@@ -258,7 +258,19 @@ Test kümesi: 20.488 tetik, 2.789'u (%13,6) dönüşmüş.
 | Akıştaki ESC skorlarının başarısı | AP 0,252; en riskli %5'te precision 0,342 (taban 0,139). Çevrimdışı `13` ile aynı seviye |
 | İşleme hızı | ~14.000 olay/sn (sadece batch işleme süresi) |
 
-Gecikme sadece Kafka modunda anlamlı; ölçümü `scripts/stream_v2_demo.sh` yapıyor.
+**Kafka ile** (`scripts/stream_v2_demo.sh 10000`; WSL, 16 çekirdek, tek düğümlü Kafka, 3 partition, saniyede 10.000 olay):
+
+| | Sonuç |
+|---|---|
+| Gönderilen olay | 480.075 (48 sn, ort. 9.999/sn) |
+| İşleme hızı | 18.921 olay/sn (25 batch) |
+| WAR uyarısı | 1.458, çevrimdışıyla birebir aynı |
+| WAR gecikmesi (Kafka'ya giriş → uyarı) | p50 1,4 sn · p95 2,3 sn · en kötü 2,7 sn |
+| ESC uyarısı (model skoru dahil) | 9.813, çevrimdışıyla birebir aynı |
+| ESC gecikmesi | p50 2,4 sn · p95 3,3 sn · en kötü 3,6 sn |
+| Akıştaki ESC başarısı | AP 0,252; en riskli %5'te precision 0,329 (taban 0,139) |
+
+En riskli 10 tetiğin 7'si gerçekten edit war'a dönüştü (ör. *Grok (chatbot)*, *Colorado*, *Rick Allen (politician)*, *Hurricane Nate*). Gecikmenin çoğu 2 saniyelik mikro-batch tetiğinden geliyor. ESC'deki ek ~1 saniye, her batch'te GBT modelinin Spark üzerinde çalıştırılması.
 
 ```bash
 docker compose up -d                       # Kafka
