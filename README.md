@@ -250,6 +250,111 @@ D0 karşılaştırması için `parquet/conflict_page_days_d0` geçici olarak `co
 
 ---
 
+## Tahmin sonuçları (1 yıl, kavga tanımı v2)
+
+Bütün sonuçlar `runs/1y` üzerinde, `04b --as-default` ile v2 etiketleri varsayılan yapıldıktan sonra üretildi.
+
+**Test düzeni:** son 4 ay (Ağustos–Kasım 2026) ayrı ayrı test edildi. Her ay için model sadece o aydan önceki verilerle eğitildi (rolling-origin). Sonuçlar 4 ayın birleşimi.
+
+**Metrikler:** %95 güven aralıkları sayfa bazlı bootstrap ile hesaplandı (300 tekrar). Accuracy kullanılmadı. Olaylar çok nadir; örneğin yeni kavgada adayların %99,76'sı negatif. Bu yüzden her şeye "kavga yok" diyen bir model bile %99,76 accuracy alır. Onun yerine kullanılanlar:
+- **AP** (PR eğrisi altındaki alan): nadir olayı ne kadar iyi sıraladığı.
+- **lift@k:** en riskli k tahminde, rastgeleye göre kaç kat fazla gerçek olay olduğu.
+- **"İlk 200'de doğru"** = lift@200 × taban oran × 200.
+
+### Önemli düzeltme: gelecek sızıntısı
+
+İlk denemede kavgalı günler epizotun ilk revert'inden başlatılmıştı. Bir epizotun savaş olup olmadığı ise ancak 2. tur geldiğinde belli oluyor. Bu sızıntıyla "kavga yarın sürer mi" sorusunda random forest **AP 0,61** aldı; aynı model D0 ile 0,04'te kalıyordu.
+
+Etiket "savaşın ilan edildiği andan itibaren" (`esc_ts`) olarak düzeltildi (bkz. Tanım v2, madde 5). Aşağıdaki bütün v2 sonuçları düzeltilmiş etiketlerle.
+
+### Soru 1: Bir sayfada yarın edit war olacak mı? (`08b_ml_eval.py`)
+
+Adaylar: son 7 günde en az bir revert'i olan sayfa-günler. Öznitelikler t gününün sonuna kadar olan bilgiden hesaplanıyor, etiket t+1 gününden geliyor.
+
+| Görev | Test satırı | Gerçek olay | Taban oran | Basit kural¹ AP | LR AP | **RF+user AP** [%95 GA] | Rastgeleye göre | İlk 200'de doğru |
+|---|---|---|---|---|---|---|---|---|
+| Yeni kavga, 14 gün sakin (`--mode onset`) | 530.505 | 1.276 | %0,24 | 0,011 | 0,020 | **0,034** [0,030–0,040] | 14× | ~18 |
+| Yeni kavga, 7 gün sakin (`--calm-days 7`) | 532.290 | 1.307 | %0,25 | 0,012 | 0,022 | **0,034** [0,030–0,039] | 13× | ~19 |
+| Kavga yarın sürer mi (`--mode all`) | 540.004 | 2.003 | %0,37 | 0,041 | 0,094 | **0,140** [0,126–0,157] | 38× | ~94 |
+
+¹ Basit kural: son 3 gündeki revert sayısına göre sırala. "All" modunda "bugün kavga varsa yarın da var" (persist) kuralı da var: AP 0,057.
+
+- **Random forest basit kuralın ~3 katı iyi.** Güven aralıkları çakışmıyor, 4 ayın hepsinde aynı sonuç.
+- **Kullanıcı geçmişi öznitelikleri** (editörlerin bu güne kadarki revert sayısı) RF'ye küçük bir katkı yapıyor (0,031 → 0,034).
+- **14 ile 7 gün sakinlik arasında fark yok.** 8–14 gün önceki bir kavga, yeni kavgayı daha tahmin edilebilir yapmıyor.
+- **Yorum:** önceliklendirme için faydalı ("bugün şu 200 sayfaya bak" denirse rastgeleye göre ~37 kat fazla kavga yakalanır), ama tek başına bir alarm sistemi değil (ilk 200'ün ~%91'i boşa çıkıyor).
+
+**Eski tanımla (D0) karşılaştırma.** Aynı betik, aynı aylar, sadece etiket farklı:
+
+| | D0 taban | D0 en iyi AP | D0 rastgeleye göre | **v2 en iyi AP** | **v2 rastgeleye göre** |
+|---|---|---|---|---|---|
+| Yeni kavga (14 gün) | %0,56 | 0,018 | 3,3× | **0,034** | **14×** |
+| Kavga yarın sürer mi | %0,73 | 0,038 | 5,2× | **0,140** | **38×** |
+
+v2 hem mutlak hem göreli olarak **daha tahmin edilebilir**. D0'da "bugün kavga varsa yarın da var" kuralı neredeyse rastgele seviyede (AP 0,015, taban 0,0073): D0'ın "kavgaları" ertesi güne taşmıyor, tek seferlik olaylar gibi davranıyor. Gerçek kavgalar ise öncesinde işaret veriyor (sayfa ısınıyor, aynı kişiler geri dönüyor). Doğru etiket hem daha geçerli hem daha öğrenilebilir.
+
+### Soru 2: İlk karşılıklı revert edit war'a dönüşecek mi? (`13_escalation.py`)
+
+**Tetik:** bir revert zincirinde bir kullanıcının ilk kez hem geri alıp hem geri alındığı an ("A, B'yi geri aldı; B de A'yı geri aldı"). 1 yılda 66.082 tetik var.
+
+**Etiket:** zincir 24 saat içinde v2 edit war'ı olarak ilan edildi mi? **Öznitelikler** sadece o ana kadarki revert akışından ve kullanıcı/sayfa meta verisinden hesaplanıyor, yani aynısı Kafka akışında gerçek zamanlı hesaplanabilir:
+- zincirin şu ana kadarki hali,
+- iki tarafın deneyimi ve yetkileri,
+- kullanılan araç ve özet,
+- sayfanın ve kişilerin geçmiş kavgaları.
+
+| Model | AP [%95 GA] | ROC-AUC | En riskli %5'te precision / recall | En riskli %10'da precision / recall |
+|---|---|---|---|---|
+| Rastgele (taban) | 0,136 | 0,50 | 0,136 / 0,05 | 0,136 / 0,10 |
+| Zincirdeki revert sayısı | 0,173 [0,161–0,181] | 0,55 | 0,248 / 0,091 | 0,222 / 0,163 |
+| Sayfanın son 90 gündeki savaşları | 0,164 [0,155–0,177] | 0,53 | 0,262 / 0,096 | 0,200 / 0,147 |
+| Kişilerin son 90 gündeki savaşları | 0,150 [0,142–0,159] | 0,53 | 0,155 / 0,057 | 0,158 / 0,116 |
+| Lojistik regresyon | 0,258 [0,245–0,273] | 0,69 | 0,347 / 0,127 | 0,310 / 0,228 |
+| Random forest | 0,255 [0,240–0,268] | 0,68 | 0,349 / 0,128 | 0,307 / 0,226 |
+| **Gradient boosted trees** | **0,264** [0,248–0,278] | **0,69** | **0,354 / 0,130** | **0,318 / 0,233** |
+
+Test kümesi: 20.488 tetik, 2.789'u (%13,6) dönüşmüş.
+
+- **Üç model de baseline'ların açıkça önünde,** ama kendi aralarındaki farklar güven aralıkları içinde. Sınır modelde değil, bilgide.
+- **En önemli öznitelikler** (GBT ve RF önemleri):
+  1. karşı tarafın ne kadar hızlı geri koyduğu (`log_secs_to_revert`), açık ara;
+  2. iki tarafın düzenleme sayısı ve hesap yaşı;
+  3. geri alınan değişikliğin büyüklüğü;
+  4. zincirdeki kişi sayısı;
+  5. özet uzunluğu, saat, sayfanın son 30 günlük revert hareketi.
+
+**Eğitim süreci:**
+- **Lojistik regresyon** her ayda ~10 iterasyonda yakınsıyor (kayıp 0,693 → 0,643).
+- **GBT'de** ağaç ekledikçe test kaybı Eylül ve Kasım'da 60 ağaca kadar düşüyor. Ekim'de 30 ağaçta dip yapıp hafifçe yükseliyor (0,748 → 0,751), yani hafif aşırı öğrenme.
+- Spark GBT'sinin kaybı LR'nin log-loss'uyla aynı ölçekte değil; sadece eğrinin şekli karşılaştırılmalı.
+- RF ve GBT önemleri `results/escalation_importance.csv` içinde.
+
+### Kavga grafı v2 (`07b_graph_v2.py`)
+
+`07_graph.py` bütün revert'leri kullandığı için grafın merkezinde vandalizm devriyeleri çıkıyordu. `07b` aynı NetworkX/GraphFrames hesaplarını sadece v2 edit war epizotlarının içindeki revert'lerle yapıyor.
+
+- **22.756 kullanıcı** en az bir kavgaya karışmış.
+- **Kavga başına katılımcı:** medyan 4, %90'ı 8 kişiden az, %99'u 25'ten az. Tipik edit war iki kişilik değil.
+- **Kavga başına revert:** medyan 6.
+- **Tekrarlayanlar:** kullanıcıların sadece **%10,7'si** 3 veya daha fazla kavgaya karışmış (%2,3'ü 10+). Ama kavgaların **%95,2'sinde** bu "tekrarlayan" kişilerden en az biri var. Bunların kavgacı mı, yoksa kavgaları bastıran deneyimli editörler mi olduğu ayrıca incelenmeli.
+- **En büyük "ittifak" topluluğu** (aynı kişiyi aynı kavgada geri alanlar): 232 kişi.
+
+### Çalıştırma
+
+```bash
+export PYTHONPATH=src DATA_DIR=runs/1y RESULTS_DIR=runs/1y/results SIZE_LABEL=1y LOCAL=1 DRIVER_MEM=24g
+python src/04b_editwar_v2.py --an3 reference/an3_reports.csv --blocks reference/block_log.csv --as-default
+python src/08b_ml_eval.py --mode onset --folds 4 --test-days 30                   # ~8 dk (16 çekirdek)
+python src/08b_ml_eval.py --mode onset --calm-days 7 --folds 4 --test-days 30
+python src/08b_ml_eval.py --mode all --folds 4 --test-days 30
+python src/13_escalation.py                                                       # ~5 dk
+python src/07b_graph_v2.py
+```
+
+D0 karşılaştırması için `parquet/conflict_page_days_d0` geçici olarak `conflict_page_days` yerine konup 08b `RESULTS_DIR=runs/1y/results_d0` ile çalıştırıldı.
+
+---
+
 ### Önce: `doga/duzeltmeler` sonuçları başka bir makinede birebir tekrar üretildi
 
 Aynı 3 aylık dosyalar (2026-01/02/03), Windows WSL2 Ubuntu 24.04, WSL'e 48 GB RAM / 16 çekirdek. Sayıların hepsi aynı çıktı: 10.480.802 revizyon, 555.880 revert, 12.923 conflict page-day (10.713 sayfa), graf 201.518 düğüm / 278.596 kenar. ML (08b): lojistik regresyon AP `all` 0,0359 / `onset` 0,0138 (aynı), random forest `all` 0,0364 (Doğa'da 0,0381, güven aralığı içinde; RF rastgeleliği ve çekirdek sayısı farkı).
