@@ -140,7 +140,7 @@ def build(spark, k=2, gap_hours=24, blocks=None, label_days="causal"):
 
 def find_ref(explicit, name):
     for p in (explicit, os.path.join("reference", name), C.path("reference", name)):
-        if p and os.path.exists(p):
+        if p and (C._is_uri(p) or os.path.exists(p)):  # gs://... gibi URI'ler doğrudan kabul edilir
             return p
     return None
 
@@ -196,7 +196,7 @@ def block_eval(spark, blocks, part, label):
 
 def find_an3(explicit):
     for p in (explicit, os.path.join("reference", "an3_reports.csv"), C.path("reference", "an3_reports.csv")):
-        if p and os.path.exists(p):
+        if p and (C._is_uri(p) or os.path.exists(p)):
             return p
     return None
 
