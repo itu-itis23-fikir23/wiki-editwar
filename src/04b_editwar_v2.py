@@ -112,7 +112,15 @@ def build(spark, k=2, gap_hours=24, blocks=None, label_days="causal"):
               F.countDistinct("reverting_rev").alias("n_reverts"),
               F.last("page_title", ignorenulls=True).alias("page_title"))
           .join(top, ["page_id", "ep"]).join(users, ["page_id", "ep"]))
-    wars = ep.filter(F.col("k_max") >= k).join(escalation_times(a, k), ["page_id", "ep"], "left")
+    # tüm epizotlar (savaşa dönüşmeyenler dahil): mut_ts = ilk karşılıklı revert anı (k=1),
+    # esc_ts = savaş ilanı (k). 13_escalation.py bunları kullanır.
+    allep = (ep.join(escalation_times(a, 1).withColumnRenamed("esc_ts", "mut_ts"), ["page_id", "ep"], "left")
+               .join(escalation_times(a, k), ["page_id", "ep"], "left"))
+    allep.write.mode("overwrite").parquet(C.path("parquet", "revert_episodes_v2"))
+    (a.select("page_id", "ep", "reverting_rev", "reverter", "reverted", "revert_ts")
+       .write.mode("overwrite").parquet(C.path("parquet", "v2_actions")))
+    allep = spark.read.parquet(C.path("parquet", "revert_episodes_v2"))
+    wars = allep.filter(F.col("k_max") >= k).drop("mut_ts")
     wars.write.mode("overwrite").parquet(C.path("parquet", "editwar_episodes_v2"))
     wars = spark.read.parquet(C.path("parquet", "editwar_episodes_v2"))
 
