@@ -82,9 +82,26 @@ Kodun ve sonuçların hepsi bu dalda. Veri GitHub'da değil, ama ikisi de hazır
 | GCP Dataproc: 1 yılın tamamı, executor 1/2/4, bucketing, GCS–HDFS | Bitti | "Ölçeklenebilirlik" |
 | Tek makine `local[1..16]`, TSV–Parquet, Pandas–Spark (3 ay, 1 yıl) | Bitti | "Ölçeklenebilirlik" |
 | Rapor grafikleri | Bitti | `reports/1year/fig_*.png` (`make_figures.py`) |
-| **5 yıllık stres testi** (Pandas'ın belleğinin bittiği nokta) | **Kaldı**, karar verilecek | aşağıda |
-| `defne/cluster` → `doga/duzeltmeler` birleştirme (PR) | **Kaldı** | |
+| **5 yıllık stres testi (GCP Dataproc)** | **Bitti (17 Aralık, Yusuf)** | `reports/5year/` + aşağıda |
+| **5 yıllık tek makine (Pandas OOM + Spark)** | **Kaldı** (`runs/5y/parquet/revisions` bucket'ta hazır) | aşağıda |
+| `defne/cluster` → `doga/duzeltmeler` / `main` birleştirme (PR) | **Kaldı** | |
 | Final raporu (4 sayfa LaTeX) ve sunum | **Kaldı** | |
+
+### 5 yıllık stres testi — GCP Dataproc sonuçları (17 Aralık, Yusuf)
+
+60 aylık ham veri (`2021-12` – `2026-11`, `34,2 GB` bz2) bucket'a indirildi ve `ew-5y` kümesinde (1 master `n2-highmem-2` + 2 worker `n2-standard-4`, 4 executor × 2 çekirdek, `SHUFFLE_PARTS=128`) çalıştırılıp küme silindi. Tüm loglar ve Parquet bucket'ta (`gs://wiki-editwar-100574367688/runs/5y/` ve `results/5y/`), CSV ve özet `reports/5year/` altında.
+
+- **Veri hacmi:** `34,2 GB` bz2 → **`17,08 GB` Parquet**, **210.420.817** makale revizyonu, **13.502.161** revert (plain ve bucketed birebir aynı).
+- **Süreler (`dataproc-4exec`, toplam ~51,7 dk):**
+
+| Adım | 1 yıl (`dataproc-4exec`) | **5 yıl (`dataproc-4exec`)** | 5y / 1y |
+|---|---|---|---|
+| `to_parquet` (`.bz2` → Parquet) | 539,8 sn (9,0 dk) | **2.241,6 sn (37,4 dk)** | 4,15× |
+| `to_parquet_bucketed` (32 bucket) | 114,7 sn (1,9 dk) | **450,1 sn (7,5 dk)** | 3,92× |
+| `revert_selfjoin` (plain, 2 shuffle) | 51,9 sn | **168,7 sn (2,8 dk)** | 3,25× |
+| `revert_selfjoin` (bucketed, 0 shuffle) | 43,2 sn (%17 hızlı) | **128,6 sn (2,1 dk)** | **%23,8 daha hızlı** |
+
+*(Not: `scripts/gcp_download.sh` içindeki `have=$(...)` satırı `set -eo pipefail` altında henüz inmemiş ilk dosyada sessizce çıkıyordu; `|| true` ile düzeltildi.)*
 
 ### 5 yıllık stres testi nasıl yapılır
 

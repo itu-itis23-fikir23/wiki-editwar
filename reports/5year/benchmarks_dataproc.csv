@@ -1,0 +1,5 @@
+step,mode,size,seconds,note
+to_parquet,dataproc-4exec,5y,2241.6,
+to_parquet_bucketed,dataproc-4exec,5y,450.13,buckets=32
+revert_selfjoin,dataproc-4exec,5y,168.74,"src=plain-parquet,exchanges=2"
+revert_selfjoin,dataproc-4exec-bucketed,5y,128.57,"src=bucketed,exchanges=0"

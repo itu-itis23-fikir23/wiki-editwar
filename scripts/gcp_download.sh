@@ -14,7 +14,7 @@ m=$FROM
 while :; do
   f=$SNAP.enwiki.$m.tsv.bz2
   want=$(curl -sI "$MIRROR/$f" | awk 'tolower($1)=="content-length:"{print $2+0}')
-  have=$(gcloud storage ls -l "$DEST/$f" 2>/dev/null | awk 'NR==1{print $1+0}')
+  have=$(gcloud storage ls -l "$DEST/$f" 2>/dev/null | awk 'NR==1{print $1+0}') || true
   if [ -z "$want" ] || [ "$want" = 0 ]; then echo "!!! $f aynada yok, atlandı"
   elif [ "$have" = "$want" ]; then echo "    $f zaten var ($want bayt)"
   else

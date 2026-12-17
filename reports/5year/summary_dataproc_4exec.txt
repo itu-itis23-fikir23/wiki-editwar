@@ -1,0 +1,15 @@
+=== 12:30:51 başlıyor: 4 executor x 2 çekirdek | DATA_DIR=gs://wiki-editwar-100574367688/runs/5y | adımlar: 01_to_parquet 03_reverts 03_reverts_b
+=== 12:30:51 01_to_parquet
+    süre: 2733 sn
+    yazılan revizyon satırı (partitioned): 210420817
+    [bench] to_parquet | dataproc-4exec | 5y | 2241.6s 
+    [bench] to_parquet_bucketed | dataproc-4exec | 5y | 450.1s buckets=32
+=== 13:16:24 03_reverts
+    süre: 205 sn
+    revert sayısı: 13502161
+    [bench] revert_selfjoin | dataproc-4exec | 5y | 168.7s src=plain-parquet,exchanges=2
+=== 13:19:49 03_reverts_b
+    süre: 164 sn
+    revert sayısı: 13502161
+    [bench] revert_selfjoin | dataproc-4exec-bucketed | 5y | 128.6s src=bucketed,exchanges=0
+=== 13:22:33 BITTI
