@@ -1,0 +1,47 @@
+conflict page-days: 12923 | farklı sayfa: 10713
++--------+----------+------------+--------------+
+| page_id|       day|mutual_pairs|mutual_reverts|
++--------+----------+------------+--------------+
+|72504456|2026-01-19|           1|            96|
+|72504456|2026-01-21|           1|            83|
+|66057530|2026-03-12|           2|            80|
+|59629243|2026-02-22|           1|            67|
+|72334805|2026-01-12|           2|            62|
+| 3689954|2026-02-23|           1|            60|
+| 4017557|2026-02-20|           4|            59|
+| 6253522|2026-02-16|           1|            58|
+|42133790|2026-01-02|           1|            51|
+|  702871|2026-02-28|           1|            49|
++--------+----------+------------+--------------+
+only showing top 10 rows
+
+3RR ihlali (24s kayan pencere, sayfa-gün-kullanıcı): 18433
+M-statistic en yüksek sayfalar:
++--------+--------------------------------------------------------+-----+-------+---------+
+|page_id |page_title                                              |M    |n_pairs|n_editors|
++--------+--------------------------------------------------------+-----+-------+---------+
+|81858235|Deaths_in_2026                                          |12672|15     |18       |
+|69284234|2026_Men's_T20_World_Cup                                |5068 |10     |14       |
+|81866584|Melania_(film)                                          |2880 |17     |18       |
+|52433   |2026                                                    |2310 |10     |15       |
+|82386818|2026_Tumbler_Ridge_shooting                             |1560 |8      |13       |
+|81281869|Battle_for_Dream_Island                                 |1134 |11     |14       |
+|77457015|2026_West_Bengal_Legislative_Assembly_election          |1036 |4      |7        |
+|78311563|2026_United_States_House_of_Representatives_elections   |952  |5      |7        |
+|81955676|2020s_Minnesota_fraud_scandals                          |760  |9      |10       |
+|82241843|2026_Winter_Olympics_medal_table                        |730  |7      |10       |
+|81976180|2025–2026_Iranian_protests                              |690  |5      |10       |
+|23324096|Mojtaba_Khamenei                                        |650  |6      |10       |
+|7161476 |Nicolás_Maduro                                          |638  |7      |11       |
+|79961611|Opinion_polling_for_the_next_Australian_federal_election|584  |2      |4        |
+|80322064|Restore_Britain                                         |570  |5      |10       |
++--------+--------------------------------------------------------+-----+-------+---------+
+only showing top 15 rows
+
+
+List_of_controversial_issues doğrulaması (1483 referans makale):
+  Precision@ 20: 0.0000 (0/20 eşleşme)
+  Precision@ 50: 0.0200 (1/50 eşleşme)
+  Precision@100: 0.0100 (1/100 eşleşme)
+  Precision@200: 0.0050 (1/200 eşleşme)
+yazıldı: results/controversial_validation.csv

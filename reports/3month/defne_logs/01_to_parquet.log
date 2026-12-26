@@ -1,0 +1,5 @@
+Warning: Ignoring non-Spark config property: javax.jdo.option.ConnectionURL
+yazılan revizyon satırı (partitioned): 10480802
+[bench] to_parquet | spark-local | 3month | 56.1s 
+yazılan bucketed tablo: revisions_bucketed (32 bucket, page_id)
+[bench] to_parquet_bucketed | spark-local | 3month | 12.7s buckets=32

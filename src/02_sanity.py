@@ -20,7 +20,7 @@ def main():
     rev.groupBy("ym").count().orderBy("ym").show()
     rv = rev.filter("revision_is_identity_reverted")
     print("geri alınan revizyon:", rv.count())
-    human = rev.filter(~C.is_bot_expr()) if "event_user_is_bot_by" in rev.columns else rev
+    human = rev.filter(~C.is_bot_expr(rev.columns)) if "event_user_is_bot_by" in rev.columns else rev
     print("bot olmayan geri alınan:", human.filter("revision_is_identity_reverted").count())
     print("kullanıcısı null (anonim ya da gizlenmiş):", rev.filter("event_user_id IS NULL").count())
     print("\nEn çok geri alınan sayfalar (frac ~1 ve n büyükse şüpheli):")

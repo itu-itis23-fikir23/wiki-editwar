@@ -11,7 +11,8 @@ Kullanım:
 
 TANIMLAR:
   * conflict page-day : aynı sayfada, aynı günde, iki kullanıcı birbirini İKİ YÖNDE de geri aldı.
-  * 3RR ihlali        : aynı kullanıcı aynı sayfada 24 saatlik (86400 sn) kayan pencerede >3 revert.
+  * 3RR ihlali        : aynı kullanıcı aynı sayfada 24 saatlik (86400 sn) kayan pencerede >3 geri alma
+                        İŞLEMİ (reverting revizyon). Bir işlem birden çok revizyonu geri alabilir; tek sayılır.
   * M-statistic       : Sumi et al. 2011 / Yasseri et al. 2012.
                         M = E * sum(min(N_i, N_j)) ; toplam karşılıklı revert çiftleri üzerinden,
                         en büyük ağırlıklı çift hariç; E = karşılıklı revert yapan tekil editör sayısı,
@@ -112,13 +113,22 @@ def main():
     cd.orderBy(F.desc("mutual_reverts")).show(10)
 
     # --- 3RR (gerçek 24 saatlik kayan pencere: 86400 sn) ---
+    # reverts tablosunda her satır bir GERİ ALINAN revizyon. Tek tıkla 4 revizyonu geri alan
+    # biri 4 satır üretir; satır saymak bunu "24 saatte 4 revert" sanıyordu. 3RR'da sayılan şey
+    # geri alma İŞLEMİ olduğu için önce reverting_rev başına tek satıra indiriyoruz.
     w_24h = (
         Window.partitionBy("page_id", "reverter")
         .orderBy(F.col("revert_ts").cast("long"))
         .rangeBetween(-86400, 0)
     )
-    rr3_events = (
+    rr3_old = (  # karşılaştırma için eski (satır bazlı) sayım
         rv.withColumn("n_24h", F.count("*").over(w_24h))
+        .filter("n_24h > 3")
+        .select("page_id", "day", "reverter").distinct()
+    )
+    actions = rv.dropDuplicates(["reverting_rev"])
+    rr3_events = (
+        actions.withColumn("n_24h", F.count("*").over(w_24h))
         .filter("n_24h > 3")
     )
     rr3 = (
@@ -129,6 +139,7 @@ def main():
     print(
         "3RR ihlali (24s kayan pencere, sayfa-gün-kullanıcı):",
         spark.read.parquet(C.path("parquet", "rr3_violations")).count(),
+        "| eski satır bazlı sayım:", rr3_old.count(),
     )
 
     # --- M-statistic (tüm dönem, sayfa başına) ---

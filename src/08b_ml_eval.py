@@ -158,9 +158,12 @@ def main():
     ap.add_argument("--trees", type=int, default=80)
     ap.add_argument("--boot", type=int, default=300, help="bootstrap tekrar sayısı")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--calm-days", type=int, default=14,
+                    help="onset modu: son N gündür (bugün dahil) kavgası olmayan sayfalar. 14 = orijinal tanım")
     ap.add_argument("--user-features", choices=["off", "on", "both"], default="both",
                     help="sızıntısız kullanıcı geçmişi öznitelikleri: kapalı / açık / ikisini de çalıştır")
     a = ap.parse_args()
+    mode_label = a.mode if (a.mode == "all" or a.calm_days == 14) else f"onset{a.calm_days}"
 
     spark = C.get_spark("08b_ml_eval")
     ml08 = load_ml08()
@@ -178,15 +181,22 @@ def main():
     mn = grid.agg(F.min("day_num")).first()[0]
     grid = grid.filter(F.col("day_num") < mx)  # son günün etiketi gözlenemez
     last_day = mx - 1
+    if a.mode == "onset" and a.calm_days != 14:
+        # sakinlik penceresi tam ızgara üzerinde hesaplanır (aday filtresinden önce)
+        wc = Window.partitionBy("page_id").orderBy("day_num").rangeBetween(-(a.calm_days - 1), 0)
+        grid = grid.withColumn("calm_n", F.sum("conflict").over(wc))
     cand = grid.filter((F.col("reverts_7") >= a.min_reverts7) & (F.col("day_num") >= mn + a.warmup))
     if a.mode == "onset":
-        cand = cand.filter("conflict_14 = 0")
+        cand = cand.filter("conflict_14 = 0") if a.calm_days == 14 else cand.filter("calm_n = 0").drop("calm_n")
     cand = cand.cache()
 
     cols = set(grid.columns)
     base_feats = [c for c in FEATS_BASE if c in cols]
     if a.mode == "all":
         base_feats += [c for c in FEATS_CONFLICT if c in cols]
+    elif a.calm_days < 14:  # daha kısa sakinlik: daha eski kavga geçmişi bilgi taşır
+        base_feats += [c for c in ("conflict_7", "conflict_14") if c in cols and
+                       (c == "conflict_14" or a.calm_days < 7)]
     variants = []
     if a.user_features in ("off", "both"):
         variants.append(("", base_feats))
@@ -196,7 +206,7 @@ def main():
     rng = np.random.default_rng(a.seed)
     T, F_ = a.test_days, a.folds
     pooled, fold_rows = [], []
-    print(f"mod={a.mode} | veri günleri: {day_str(mn)} .. {day_str(last_day)} | warmup={a.warmup} gün")
+    print(f"mod={mode_label} | veri günleri: {day_str(mn)} .. {day_str(last_day)} | warmup={a.warmup} gün")
     for i in range(F_):
         t0 = last_day - T * (F_ - i) + 1
         t1 = t0 + T - 1
@@ -264,7 +274,7 @@ def main():
         return (float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))) if len(v) else (np.nan, np.nan)
 
     base_rate = point[models[0]]["base"]
-    print(f"\n=== {a.mode.upper()} | havuzlanmış test: {len(P)} satır, {int(y.sum())} pozitif, "
+    print(f"\n=== {mode_label.upper()} | havuzlanmış test: {len(P)} satır, {int(y.sum())} pozitif, "
           f"taban oran {base_rate:.4f}, {npages} sayfa, bootstrap={a.boot} ===")
     hdr = f"{'model':<28}{'AP':>8}  {'AP %95 GA':<18}" + "".join(f"{'lift@'+str(k):>10}  {'GA':<16}" for k in ks)
     print(hdr)
@@ -273,13 +283,13 @@ def main():
         p = point[m]
         lo, hi = ci(boot[m]["ap"])
         line = f"{m:<28}{p['ap']:>8.4f}  [{lo:.4f}, {hi:.4f}]  "
-        rows.append(dict(mode=a.mode, model=m, metric="ap", point=round(p["ap"], 4), lo=round(lo, 4), hi=round(hi, 4)))
+        rows.append(dict(mode=mode_label, model=m, metric="ap", point=round(p["ap"], 4), lo=round(lo, 4), hi=round(hi, 4)))
         for k in ks:
             l2, h2 = ci(boot[m][f"lift@{k}"])
             line += f"{p[f'lift@{k}']:>8.1f}  [{l2:.1f}, {h2:.1f}]  "
-            rows.append(dict(mode=a.mode, model=m, metric=f"lift@{k}", point=round(p[f"lift@{k}"], 2),
+            rows.append(dict(mode=mode_label, model=m, metric=f"lift@{k}", point=round(p[f"lift@{k}"], 2),
                              lo=round(l2, 2), hi=round(h2, 2)))
-            rows.append(dict(mode=a.mode, model=m, metric=f"hits@{k}", point=round(p[f"hits@{k}"], 1),
+            rows.append(dict(mode=mode_label, model=m, metric=f"hits@{k}", point=round(p[f"hits@{k}"], 1),
                              lo="", hi=""))
         print(line)
 
@@ -303,7 +313,7 @@ def main():
             pt = point[A][mname if mname == "ap" else mname] - point[B][mname]
             sig = "ANLAMLI" if (lo > 0 or hi < 0) else "belirsiz"
             print(f"  {A} - {B:<26} {mname:<9} fark={pt:+.4f}  [{lo:+.4f}, {hi:+.4f}]  {sig}")
-            rows.append(dict(mode=a.mode, model=f"{A} - {B}", metric=f"diff_{mname}",
+            rows.append(dict(mode=mode_label, model=f"{A} - {B}", metric=f"diff_{mname}",
                              point=round(pt, 4), lo=round(lo, 4), hi=round(hi, 4)))
 
     # kesim bazlı AP (yalnızca nokta tahmini)
@@ -324,7 +334,7 @@ def main():
     keep = []
     if os.path.exists(out):
         with open(out, newline="") as fh:
-            keep = [r for r in csv.DictReader(fh) if r["mode"] != a.mode]
+            keep = [r for r in csv.DictReader(fh) if r["mode"] != mode_label]
     with open(out, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["mode", "model", "metric", "point", "lo", "hi"])
         w.writeheader()
