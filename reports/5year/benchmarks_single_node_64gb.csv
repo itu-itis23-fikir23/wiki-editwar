@@ -1,0 +1,3 @@
+step,mode,size,seconds,note
+revert_selfjoin,pandas-parquet-64gb,5y,-1,"OOM_Killed(exit=137,machine=n2-highmem-8_64GB)"
+revert_selfjoin,spark-local-8core-64gb,5y,114.14,"src=plain-parquet,exchanges=2,driver_mem=24g,reverts=13502161"
